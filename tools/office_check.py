@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dhf.config import setting
-from dhf.llm.adapters.copilotstudio import destination_fingerprint
+from dhf.llm.adapters.copilot import destination_fingerprint
 
 problems: list[str] = []
 
@@ -31,11 +31,11 @@ def main() -> int:
     )
     parser.add_argument("--online", action="store_true", help="make one read-only ADO request")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--ado-only", action="store_true", help="check ADO before the flow is set up")
+    mode.add_argument("--ado-only", action="store_true", help="check ADO before Copilot is set up")
     mode.add_argument(
         "--destination-fingerprint",
         action="store_true",
-        help="print only the Copilot destination fingerprint",
+        help="print only the signed-in Copilot account fingerprint",
     )
     options = parser.parse_args()
     if options.destination_fingerprint:
@@ -128,12 +128,8 @@ def main() -> int:
 
 
 def check_copilot() -> None:
-    print("Copilot Studio drafting (BD tenant)")
-    check(
-        setting("DHF_PROVIDER") == "copilotstudio",
-        "DHF_PROVIDER=copilotstudio",
-        "Set DHF_PROVIDER=copilotstudio",
-    )
+    print("GitHub Copilot drafting")
+    check(setting("DHF_PROVIDER") == "copilot", "DHF_PROVIDER=copilot", "Set DHF_PROVIDER=copilot")
     check(
         bool(setting("DHF_REAL_DATA_APPROVAL").strip()),
         "DHF_REAL_DATA_APPROVAL records the BD clearance",
@@ -142,18 +138,13 @@ def check_copilot() -> None:
     try:
         fingerprint = destination_fingerprint()
     except ValueError as exc:
-        check(False, "Copilot destination is valid", str(exc))
+        check(False, "GitHub Copilot sign-in works", str(exc))
     else:
         check(
             fingerprint == setting("DHF_REAL_DATA_DESTINATION_SHA256").strip().lower(),
-            "Copilot destination matches the recorded clearance",
-            "Verify the flow or folder with the BD owner, then record its fingerprint",
+            "Signed-in account matches the recorded clearance",
+            "Sign in with the cleared company account, then record its fingerprint",
         )
-    check(
-        setting("DHF_COPILOT_USAGE", "reported") in ("reported", "estimated"),
-        "DHF_COPILOT_USAGE is reported or estimated",
-        "Set DHF_COPILOT_USAGE=estimated unless the flow returns token counts",
-    )
     for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
         check(not setting(name), f"{name} is empty on this laptop", "Remove personal API keys")
     if setting("DHF_TEMPLATE_SET") != "bd":

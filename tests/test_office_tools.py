@@ -35,7 +35,7 @@ def test_office_run_shares_credit_limit_and_forces_read_only(tmp_path, monkeypat
     monkeypatch.setattr(real_run.subprocess, "run", run)
     monkeypatch.setattr(real_run, "DOCS", str(tmp_path))
     monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path))
-    monkeypatch.setenv("DHF_PROVIDER", "copilotstudio")
+    monkeypatch.setenv("DHF_PROVIDER", "copilot")
     monkeypatch.setenv("DHF_COPILOT_CREDITS_PER_RUN", "5")
     monkeypatch.setenv("ADO_READ_ONLY", "0")
     monkeypatch.setattr("sys.argv", ["real_run", "--docs", "sstr,sad"])

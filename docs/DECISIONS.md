@@ -391,3 +391,16 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - Form controls get their own border token with at least 3:1 contrast (WCAG 1.4.11).
   - Repeated links and buttons carry the project or document in hidden text, so screen readers can tell them apart.
 
+## ADR-050 — GitHub Copilot SDK replaces Copilot Studio (2026-12-10)
+
+- **Context:** The owner dropped Copilot Studio in favour of GitHub Copilot, which is billed in monthly AI credits, and decided that company evidence may be sent to it under the same clearance record as before.
+- **Decision:**
+  - One `copilot` provider on `microsoft-copilot-sdk` (the replacement for the deprecated `github-copilot-sdk`). The `copilotstudio` provider, its flow and folder transports, its generic prompt and `dhf copilot-request` are removed.
+  - Sessions use `mode="empty"`: no tools, no custom instructions, no kept history, telemetry off. The section prompt replaces the system message, and the output schema is passed as the response schema.
+  - Company evidence needs the clearance reference and the fingerprint of the cleared GitHub account, re-checked on the client that sends.
+  - Credits are reserved from an estimate, settled from the SDK's reported billing, and capped per run and per calendar month.
+- **Consequences:**
+  - Supersedes the Copilot Studio target in BRIEF §0, §13 and §18 and in ADR-003.
+  - No temperature or output-token limit exists, so drafts are reproducible only through the cache, and the reservation is an estimate rather than a hard bound.
+  - The SDK is young (PyPI marks it alpha) and downloads a native runtime on first use.
+  - Manifests with provider `copilotstudio` can no longer be regenerated.

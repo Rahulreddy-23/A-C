@@ -620,7 +620,7 @@ function documentsPage({focusPicker=false}={}){
   const layout=el('div','doc-layout'),toolbar=el('header','doc-toolbar');
   const identity=el('div','doc-heading'),metadata=el('div','doc-meta');
   const provider=doc.model?.provider;
-  metadata.append(tag(provider==='mock'?'Structural mock draft':provider==='copilotstudio'?'Tenant-provider draft':'Development draft','warning'));
+  metadata.append(tag(provider==='mock'?'Structural mock draft':provider==='copilot'?'Copilot draft':'Development draft','warning'));
   if(doc.version)metadata.append(el('span','',`Version ${doc.version}`));
   if(doc.generated_at)metadata.append(el('span','',`Generated ${String(doc.generated_at).slice(0,10)}`));
   identity.append(el('h2','',doc.title),metadata);

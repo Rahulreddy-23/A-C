@@ -178,9 +178,6 @@ def make_workspace_server(
             "provider": provider,
             "model": llm.model,
             "real_data_approval": llm.real_data_approval,
-            "copilot_mode": setting("DHF_COPILOT_MODE", "http")
-            if provider == "copilotstudio"
-            else "",
             "budget": budget,
         }
 

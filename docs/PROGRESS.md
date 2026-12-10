@@ -108,11 +108,28 @@ Current milestone: M17 real-data readiness (Claude as engineer since 2026-11-03)
 
 - Final M5 regression: `uv run pytest -q` → `45 passed in 34.44s`; ruff → `All checks passed!`, `73 files already formatted`.
 
+## GitHub Copilot SDK replaces Copilot Studio (2026-12-10, ADR-050)
+
+Live run on synthetic Kestrel data, account default model, scratch cache and ledger:
+
+```
+$ dhf generate sstr --provider copilot --release 1.1
+copilot headroom this month: 499.683 credits of 500.0 cap (actual 0.317, reserved 0.000); GitHub billing is authoritative
+sstr: 12 sections
+Validation: {'rejected': 1, 'downgraded': 1, 'coerced': 0, 'normalized': 0}
+$ dhf verify-support --doc sstr --sample 1 --provider copilot
+sstr: {'partial': 1}; support rate=0.0 among 1 verdicts; coverage 1/1 sampled eligible (6 in document); 0 rationales unverified; advisory only
+```
+
+All 4 AI sections reached `draft` (models reported: `gpt-6-luna`, `mai-code-2-flash`).
+
+Not verified: a run from a company Copilot Business seat, Windows, and SAD/SDD/sFMEA/DRR on Copilot.
+
 ## Pending live verification
 - Full-document paid-provider narrative review remains optional; single-section OpenAI and Anthropic checks are recorded below. Tests and offline demo use mock.
 - Real ADO M11 — needs a real org; not part of the offline build.
 ## Known issues
-- Copilot Studio tenant deployment/parity is not executed; the local port pack and three-tier plan are complete. Full-document paid-provider semantic review remains a human check.
+- Full-document paid-provider semantic review remains a human check.
 ## Deviations from BRIEF (with reason)
 - Synthetic fixture has 20 units and 4 unverified SRS (including risk control SRS-012), meeting the approximate sizes and at-least gap requirements.
 - Local contract tests require sandbox elevation for loopback bind. The test fixture still blocks all external sockets.

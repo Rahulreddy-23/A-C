@@ -1046,11 +1046,10 @@ async function settingsPage(tab) {
     const budget = 'remaining_credits' in b ? b.remaining_credits.toFixed(1) + ' of ' + b.hard_cap_credits + ' credits left' : 'remaining_usd' in b ? '$' + b.remaining_usd.toFixed(2) + ' of $' + b.hard_cap_usd.toFixed(2) + ' left' : '—';
     return [head('Settings', 'AI drafting is configured in the ignored .env file on this computer.'), tabs,
       section('AI drafting', null, h('dl', {class: 'kv'}, h('dt', {text: 'Provider'}), h('dd', {text: ai.provider}), h('dt', {text: 'Model'}), h('dd', {text: ai.model || '—'}),
-        ai.copilot_mode ? [h('dt', {text: 'Copilot transport'}), h('dd', {text: ai.copilot_mode})] : null,
         h('dt', {text: 'Company data clearance'}), h('dd', {text: ai.real_data_approval || 'Not recorded'}), h('dt', {text: 'Budget'}), h('dd', {class: 'num', text: budget}))),
       section('Guardrails', null, h('ul', {class: 'rows'},
         h('li', {text: 'Every AI call goes through the cost ledger, the response cache, the claim validator and the data guard.'}),
-        h('li', {text: 'Personal OpenAI and Anthropic keys never receive company evidence; only the cleared Copilot Studio flow can.'}),
+        h('li', {text: 'Personal OpenAI and Anthropic keys never receive company evidence; only the cleared GitHub Copilot account can.'}),
         h('li', {text: 'The mock provider copies source text to exercise the pipeline, not to write prose.'})))];
   }
   const connection = data.connections.find(c => c.document_type === null);

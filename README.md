@@ -107,7 +107,7 @@ Your `.env` and everything under `out\` are kept.
 | "The saved PAT cannot be decrypted. Save a replacement." | The key in `.env` changed. Enter the PAT again under **Settings → Azure DevOps**. |
 | `dhf` is not recognized | Run it through `uv run` from the `A-C` folder. |
 
-To run the real project from the command line on the office laptop (read-only Azure DevOps, drafting through the BD Copilot flow), follow [docs/OFFICE_LAPTOP_GUIDE.md](docs/OFFICE_LAPTOP_GUIDE.md).
+To run the real project from the command line on the office laptop (read-only Azure DevOps, drafting through GitHub Copilot), follow [docs/OFFICE_LAPTOP_GUIDE.md](docs/OFFICE_LAPTOP_GUIDE.md).
 
 ## Set up on macOS
 
@@ -217,10 +217,12 @@ Set `DHF_PROVIDER` in `.env` or choose a provider per command with `--provider`.
 | Provider | Use |
 |---|---|
 | `mock` | Offline. Copies source text to test the pipeline, not the prose. |
-| `copilotstudio` | The approved path, through the BD tenant. Set `DHF_COPILOT_MODE=http` with `DHF_COPILOT_FLOW_URL`, or `folder` with `DHF_COPILOT_EXCHANGE_DIR`. |
+| `copilot` | The approved path: GitHub Copilot through the Copilot SDK. Sign in once with `gh auth login`. Uses your Copilot AI credits. |
 | `openai`, `anthropic` | Development rehearsals on **synthetic data only**. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. |
 
-Paid calls go through a cost ledger (`out/ledger.json`) with per-run and total spending caps. Responses are cached, and cache hits are free. Company evidence requires a recorded clearance and verified destination for the BD Copilot flow. Personal API providers require synthetic evidence.
+Paid calls go through a cost ledger (`out/ledger.json`) with per-run and total spending caps (Copilot credits are capped per run and per month). Responses are cached, and cache hits are free. Company evidence reaches only GitHub Copilot, and only with a recorded clearance and the fingerprint of the cleared account. Personal API providers require synthetic evidence.
+
+The Copilot SDK downloads its runtime from GitHub on first use, so the first draft needs network access. It has no temperature setting, so a redraft without the cache can be worded differently. With `DHF_MODEL_COPILOT=auto` the account picks the model, and each section's manifest records which one wrote it.
 
 ## Scripted CLI onboarding
 

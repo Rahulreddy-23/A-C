@@ -15,6 +15,8 @@ Build an **evidence system that writes regulated documents**, not a document gen
 4. Publish drafts as **pull requests with redlines** into a docs repo, plus a manifest that makes each document auditable.
 5. When ADO changes, detect **which sections went stale**, regenerate only those, and open a redline PR.
 
+> **Changed 2026-12-10 (ADR-050):** Copilot Studio is dropped. AI drafting uses the GitHub Copilot SDK. The Copilot Studio text below and in §13 and §18 is history.
+
 Final submission must run as a **Microsoft Copilot Studio agent** in a company sandbox. This repo is the **reference implementation and prompt lab**, plus a **port pack** that makes the Copilot Studio build mechanical.
 
 ---

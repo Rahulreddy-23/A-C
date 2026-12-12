@@ -561,7 +561,14 @@ class Workspace:
         path = self.drafts_dir(doc) / f"{doc}.manifest.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
-    def draft(self, actor: str, doc: str, provider: str, fresh: bool = False) -> dict:
+    def draft(
+        self,
+        actor: str,
+        doc: str,
+        provider: str,
+        fresh: bool = False,
+        github_token: str | None = None,
+    ) -> dict:
         """The first draft, or later only the sections the latest evidence made stale, so a
         reviewer's edits elsewhere stay byte for byte and Word shows the changes. `fresh`, or
         a changed project release, redrafts every section and redlines against the old text."""
@@ -575,7 +582,7 @@ class Workspace:
                 graph = store.graph()
             finally:
                 store.close()
-            out, llm = self.drafts_dir(doc), LLM(provider)
+            out, llm = self.drafts_dir(doc), LLM(provider, github_token=github_token)
             manifest = self.manifest(doc)
             previous = out / f"{doc}.previous.md"
             if manifest is None or fresh or manifest["params"].get("release") != release:

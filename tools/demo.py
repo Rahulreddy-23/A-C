@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 from dhf.cli import app
 from dhf.config import load_env, setting
 from dhf.ingest.ado import ADO, git_command
+from dhf.llm import LLM
 from dhf.review import DocsReview, claim_key
 
 
@@ -49,8 +50,9 @@ def human_fixture_review(result: dict) -> str:
 
 def cumulative_spend(provider: str) -> float:
     path = Path("out/ledger.json")
-    entry = json.loads(path.read_text(encoding="utf-8")).get(provider, {}) if path.exists() else {}
-    if provider == "copilotstudio":
+    key = LLM.credit_month() if provider == "copilot" else provider
+    entry = json.loads(path.read_text(encoding="utf-8")).get(key, {}) if path.exists() else {}
+    if provider == "copilot":
         return entry.get("actual_credits", 0) + entry.get("reserved_credits", 0)
     return entry.get("actual_usd", 0) + entry.get("reserved_usd", 0)
 
@@ -60,22 +62,18 @@ def demo_configuration(root: Path, live: bool) -> dict:
     if live:
         if not provider:
             raise ValueError("Set DHF_LIVE_PROVIDER explicitly before a live demo")
-        if provider not in ("openai", "anthropic", "copilotstudio"):
-            raise ValueError("DHF_LIVE_PROVIDER must be openai, anthropic or copilotstudio")
-        if provider == "copilotstudio":
-            mode = setting("DHF_COPILOT_MODE", "http")
-            required = "DHF_COPILOT_FLOW_URL" if mode == "http" else "DHF_COPILOT_EXCHANGE_DIR"
-            if mode not in ("http", "folder") or not setting(required):
-                raise ValueError("Configure the approved Copilot flow or synced folder in .env")
-        elif not setting(provider.upper() + "_API_KEY"):
+        if provider not in ("openai", "anthropic", "copilot"):
+            raise ValueError("DHF_LIVE_PROVIDER must be openai, anthropic or copilot")
+        # Copilot signs in through `gh auth login`, so there is no key to check here.
+        if provider != "copilot" and not setting(provider.upper() + "_API_KEY"):
             raise ValueError(
                 "Live demo needs the configured provider key; use ./scripts/demo.sh offline"
             )
     empty = root / "empty.env"
     empty.write_text("", encoding="utf-8", newline="\n")
     run_cap = (
-        min(250.0, float(setting("DHF_COPILOT_CREDITS_PER_RUN", "250")))
-        if provider == "copilotstudio"
+        min(200.0, float(setting("DHF_COPILOT_CREDITS_PER_RUN", "200")))
+        if provider == "copilot"
         else min(0.25, float(setting("DHF_MAX_USD_PER_RUN", "0.25")))
     )
     return {
@@ -133,7 +131,7 @@ def run_demo(live: bool = False, pause_before_change: bool = False) -> dict:
         if live:
             key = (
                 "DHF_COPILOT_CREDITS_PER_RUN"
-                if config["provider"] == "copilotstudio"
+                if config["provider"] == "copilot"
                 else "DHF_MAX_USD_PER_RUN"
             )
             os.environ[key] = str(remaining_run_cap(config))
@@ -315,26 +313,19 @@ def run_demo(live: bool = False, pause_before_change: bool = False) -> dict:
                 str(saved),
             ]
         )
-        if config["provider"] == "copilotstudio":
-            print(
-                "Advisory support verifier: pending approved tenant flow; "
-                "not claimed in this rehearsal.",
-                flush=True,
-            )
-        else:
-            command(
-                [
-                    "verify-support",
-                    "--doc",
-                    "sstr",
-                    "--sample",
-                    "1",
-                    "--db",
-                    str(db),
-                    "--documents",
-                    str(docs),
-                ]
-            )
+        command(
+            [
+                "verify-support",
+                "--doc",
+                "sstr",
+                "--sample",
+                "1",
+                "--db",
+                str(db),
+                "--documents",
+                str(docs),
+            ]
+        )
         command(["eval", "--db", str(db), "--documents", str(docs), "--impact-file", str(saved)])
         metrics = json.loads(Path("out/metrics.json").read_text(encoding="utf-8"))
         assert metrics["unknown_id_count"] == 0

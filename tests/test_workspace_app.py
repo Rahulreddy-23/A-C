@@ -121,7 +121,7 @@ def wait_for_draft(client, doc: str) -> dict:
 def test_one_draft_runs_at_a_time(tmp_path, monkeypatch) -> None:
     release = threading.Event()
 
-    def slow(self, actor: str, doc: str, provider: str, fresh: bool = False) -> dict:
+    def slow(self, actor: str, doc: str, provider: str, *_: object) -> dict:
         release.wait(5)
         return {"updated": False, "version": 0, "stale": []}
 

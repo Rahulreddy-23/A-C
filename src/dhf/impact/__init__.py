@@ -171,8 +171,8 @@ def regenerate(
             },
             **({"real_data_approval": llm.real_data_approval} if llm.real_data_approval else {}),
         },
-        "llm_cost_usd": 0 if llm.provider == "copilotstudio" else llm.run_spend - cost,
-        **({"copilot_credits": llm.run_spend - cost} if llm.provider == "copilotstudio" else {}),
+        "llm_cost_usd": 0 if llm.provider == "copilot" else llm.run_spend - cost,
+        **({"copilot_credits": llm.run_spend - cost} if llm.provider == "copilot" else {}),
         "telemetry": {
             "seconds": time.monotonic() - start,
             "cache_hits": llm.hits - hits,

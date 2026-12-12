@@ -1,6 +1,7 @@
 """Browser workspace and project API served only on the local loopback interface."""
 
 import csv
+import hmac
 import io
 import json
 import re
@@ -13,7 +14,7 @@ from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from pydantic import ValidationError
 
@@ -22,7 +23,7 @@ from dhf.llm import LLM
 from dhf.render.explorer import create_explorer
 from dhf.serve import LocalServer, LoopbackHandler
 from dhf.trace import results_summary
-from dhf.workspace import Workspace
+from dhf.workspace import Workspace, github
 from dhf.workspace.insights import dashboard, review_items
 from dhf.workspace.sources import ConnectionInput, ProjectInput, WorkspaceError, now
 from dhf.workspace.uploads import ALLOWED_TYPES, MAX_FILE_BYTES
@@ -32,6 +33,7 @@ USED_LINK = (
     " shown in the window running dhf serve, or press Ctrl+C there and start it again."
 )
 NOT_SIGNED_IN = "Open the access link shown in the window running dhf serve to sign in."
+GITHUB_SIGN_IN = "Sign in with GitHub to open this workspace."
 ROUTE = re.compile(r"/api/projects/([a-zA-Z0-9_-]{1,64})(/[^?#]*)?")
 JSON_LIMIT = 96 * 1024
 CID = r"[0-9a-f]{32}"
@@ -70,10 +72,15 @@ def cell_text(value: object) -> str:
 def make_workspace_server(
     root: Path, project_id: str, owner: str, members: list[str], port: int = 8765
 ) -> tuple[ThreadingHTTPServer, dict[str, str]]:
+    app = github.config()
+    if app:  # the username list is who may sign in, so it is also who is a member
+        members = list(dict.fromkeys([*members, *app["allowed"]]))
     first = Workspace(root, project_id, owner, members)
     projects: dict[str, Workspace] = {project_id: first}
-    grants = {secrets.token_urlsafe(32): actor for actor in (owner, *members)}
+    # With GitHub sign-in on, there are no access links: everyone is a GitHub account.
+    grants = {} if app else {secrets.token_urlsafe(32): actor for actor in (owner, *members)}
     sessions: dict[str, str] = {}
+    tokens: dict[str, str] = {}  # GitHub user tokens: memory only, gone on restart
     jobs: dict[tuple[str, str], dict] = {}
     lock, drafting = threading.Lock(), threading.Lock()
     cookie_name = "dhf_session_" + secrets.token_hex(8)
@@ -141,10 +148,12 @@ def make_workspace_server(
         job = {"state": "running", "provider": provider, "started_at": now()}
         with lock:
             jobs[(pid, doc)] = job
+            token = tokens.get(actor)
 
         def work() -> None:
             try:
-                outcome = {"state": "done", "result": workspace.draft(actor, doc, provider, fresh)}
+                result = workspace.draft(actor, doc, provider, fresh, token)
+                outcome = {"state": "done", "result": result}
             except WorkspaceError as error:
                 outcome = {"state": "failed", "error": str(error), "action": error.action}
             except ValidationError:
@@ -178,9 +187,6 @@ def make_workspace_server(
             "provider": provider,
             "model": llm.model,
             "real_data_approval": llm.real_data_approval,
-            "copilot_mode": setting("DHF_COPILOT_MODE", "http")
-            if provider == "copilotstudio"
-            else "",
             "budget": budget,
         }
 
@@ -249,14 +255,71 @@ def make_workspace_server(
                 {"Set-Cookie": f"{cookie_name}={token}; Path=/; HttpOnly; SameSite=Strict"},
             )
 
-        def actor(self) -> str:
+        def cookie(self, name: str) -> str:
             try:
-                cookie = SimpleCookie(self.headers.get("Cookie", ""))
+                value = SimpleCookie(self.headers.get("Cookie", "")).get(name)
             except CookieError:
-                cookie = SimpleCookie()
-            session = cookie.get(cookie_name)
+                return ""
+            return value.value if value else ""
+
+        def redirect(self, location: str, *cookies: str) -> None:
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", "0")
+            for value in cookies:
+                self.send_header("Set-Cookie", value)
+            self.end_headers()
+
+        def callback_url(self) -> str:
+            return f"http://127.0.0.1:{self.server.server_address[1]}/api/github/callback"
+
+        def github_login(self) -> None:
+            home = f"127.0.0.1:{self.server.server_address[1]}"
+            if self.headers.get("Host") != home:  # the state cookie must reach the callback
+                return self.redirect(f"http://{home}/api/github/login")
+            state = secrets.token_urlsafe(32)
+            # Lax, not Strict: the browser arrives back from github.com.
+            self.redirect(
+                github.authorize_url(app, self.callback_url(), state),
+                f"{cookie_name}_state={state}; Path=/api/github; Max-Age=600; HttpOnly;"
+                " SameSite=Lax",
+            )
+
+        def github_callback(self, query: dict) -> None:
+            expected = self.cookie(f"{cookie_name}_state")
+            given = query.get("state", "")
+            if not expected or not hmac.compare_digest(expected.encode(), given.encode()):
+                raise WorkspaceError(401, "This sign-in expired. Start again from the workspace.")
+            actor, user_token = github.sign_in(app, query.get("code", ""), self.callback_url())
+            if actor not in app["allowed"]:
+                raise WorkspaceError(403, f"{actor} is not on this workspace's allowed list.")
+            token = secrets.token_urlsafe(32)
             with lock:
-                actor = sessions.get(session.value) if session else None
+                sessions[token] = actor
+                tokens[actor] = user_token
+            self.redirect(
+                "/",
+                f"{cookie_name}={token}; Path=/; HttpOnly; SameSite=Strict",
+                f"{cookie_name}_state=; Path=/api/github; Max-Age=0; HttpOnly; SameSite=Lax",
+            )
+
+        def sign_out(self) -> None:
+            with lock:
+                actor = sessions.pop(self.cookie(cookie_name), None)
+                if actor not in sessions.values():
+                    tokens.pop(actor, None)
+            self.reply(
+                200,
+                b"{}",
+                "application/json",
+                {"Set-Cookie": f"{cookie_name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"},
+            )
+
+        def actor(self) -> str:
+            with lock:
+                actor = sessions.get(self.cookie(cookie_name))
             if actor is None:
                 raise WorkspaceError(401, NOT_SIGNED_IN)
             first.require_member(actor)
@@ -267,13 +330,26 @@ def make_workspace_server(
                 return self.reply(200, page, "text/html; charset=utf-8")
             if self.path == "/api/session" and self.command == "POST":
                 return self.login()
-            actor = self.actor()
+            url = urlsplit(self.path)
+            if app and self.command == "GET" and url.path == "/api/github/login":
+                return self.github_login()
+            if app and self.command == "GET" and url.path == "/api/github/callback":
+                return self.github_callback(dict(parse_qsl(url.query)))
+            if self.path == "/api/session" and self.command == "DELETE":
+                return self.sign_out()
+            try:
+                actor = self.actor()
+            except WorkspaceError as error:
+                if app and self.path == "/api/session" and error.status == 401:
+                    return self.json(401, {"error": GITHUB_SIGN_IN, "github": True})
+                raise
             if self.path == "/api/session" and self.command == "GET":
                 return self.json(
                     200,
                     {
                         "project_id": project_id,
                         "actor": actor,
+                        "github": bool(app),
                         "profile": first.profile,
                         "file_types": sorted(ALLOWED_TYPES),
                     },
@@ -484,4 +560,6 @@ def make_workspace_server(
     links = {
         actor: f"http://{host}:{port}/#access={quote(grant)}" for grant, actor in grants.items()
     }
+    if app:  # the owner still needs the address to open
+        links = {owner: f"http://{host}:{port}/"}
     return server, links

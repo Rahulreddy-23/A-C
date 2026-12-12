@@ -4,6 +4,8 @@ from runpy import run_path
 
 import pytest
 
+from dhf.llm import LLM
+
 DEMO = run_path("tools/demo.py")
 
 
@@ -43,26 +45,18 @@ def test_live_demo_shared_ledger_budget_and_offline_isolation(tmp_path, monkeypa
     assert DEMO["remaining_run_cap"](live) == 0
 
 
-def test_copilot_live_demo_uses_credit_ledger_and_configured_transport(tmp_path, monkeypatch):
+def test_copilot_live_demo_uses_this_months_credit_ledger(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     root = tmp_path / "run"
     root.mkdir()
-    monkeypatch.setenv("DHF_LIVE_PROVIDER", "copilotstudio")
-    with pytest.raises(ValueError, match="approved Copilot flow"):
-        DEMO["demo_configuration"](root, True)
-    monkeypatch.setenv("DHF_COPILOT_MODE", "http")
-    monkeypatch.setenv("DHF_COPILOT_FLOW_URL", "https://example.invalid/signed")
+    monkeypatch.setenv("DHF_LIVE_PROVIDER", "copilot")
     Path("out").mkdir()
     Path("out/ledger.json").write_text(
-        json.dumps({"copilotstudio": {"actual_credits": 12, "reserved_credits": 3}}),
+        json.dumps({LLM.credit_month(): {"actual_credits": 12, "reserved_credits": 3}}),
         encoding="utf-8",
         newline="\n",
     )
     config = DEMO["demo_configuration"](root, True)
-    assert config["provider"] == "copilotstudio"
-    assert config["run_cap"] == 250
+    assert config["provider"] == "copilot"
+    assert config["run_cap"] == 200
     assert config["starting_spend"] == 15
-    monkeypatch.setenv("DHF_COPILOT_MODE", "folder")
-    monkeypatch.delenv("DHF_COPILOT_FLOW_URL")
-    monkeypatch.setenv("DHF_COPILOT_EXCHANGE_DIR", str(tmp_path / "exchange"))
-    assert DEMO["demo_configuration"](root, True)["provider"] == "copilotstudio"

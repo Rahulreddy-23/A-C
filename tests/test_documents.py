@@ -317,29 +317,30 @@ def test_external_providers_never_draft_from_company_evidence(tmp_path) -> None:
     build(tmp_path / "docs")
     (tmp_path / "docs" / "Test_Cases.csv").unlink()  # facts-only packs: no evidence items
     graph, _ = import_folder(tmp_path / "docs", PROFILE)
-    llm = LLM("copilotstudio", tmp_path / "llm", Recorder())
+    llm = LLM("copilot", tmp_path / "llm", Recorder())
     with pytest.raises(ValueError, match="exclusively synthetic"):
         generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
     assert Recorder.calls == 0
 
 
-def test_recorded_clearance_unlocks_company_evidence_for_the_bd_tenant_only(
+def test_recorded_clearance_unlocks_company_evidence_for_the_cleared_account_only(
     tmp_path, monkeypatch
 ) -> None:
     import pytest
 
     from dhf.generate import generate_document
     from dhf.llm import LLM
-    from dhf.llm.adapters.copilotstudio import destination_fingerprint
+    from dhf.llm.adapters import copilot
 
-    class Tenant:
-        calls = 0
+    cleared, accounts = "a" * 64, []
 
-        def complete_request(self, request):
-            Tenant.calls += 1
+    class Cleared:
+        def complete(self, model, prompt, pack, limit, schema=None, account=None):
+            accounts.append(account)
             return {
                 "claims": [],
-                "_model": "tenant-basic-gpt",
+                "_model": "company-model",
+                "_credits": 0.1,
                 "_usage": {"input_tokens": 10, "output_tokens": 5},
             }
 
@@ -355,22 +356,17 @@ def test_recorded_clearance_unlocks_company_evidence_for_the_bd_tenant_only(
         llm = LLM(provider, tmp_path / provider, Personal())
         with pytest.raises(ValueError, match="exclusively synthetic"):
             generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    llm = LLM("copilotstudio", tmp_path / "tenant", Tenant())
-    approved_url = "https://test.api.powerplatform.com/approved-flow"
-    monkeypatch.setenv("DHF_COPILOT_FLOW_URL", approved_url)
+    llm = LLM("copilot", tmp_path / "company", Cleared())
+    monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: "b" * 64)
+    monkeypatch.setenv("DHF_REAL_DATA_DESTINATION_SHA256", cleared)
     with pytest.raises(ValueError, match="does not match"):
         generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    assert Tenant.calls == 0
+    assert not accounts
 
-    monkeypatch.setenv("DHF_REAL_DATA_DESTINATION_SHA256", destination_fingerprint())
-    monkeypatch.setenv("DHF_COPILOT_FLOW_URL", "https://test.api.powerplatform.com/other-flow")
-    with pytest.raises(ValueError, match="does not match"):
-        generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    assert Tenant.calls == 0
-
-    monkeypatch.setenv("DHF_COPILOT_FLOW_URL", approved_url)
+    monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: cleared)
     result = generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    assert Tenant.calls > 0
+    # Every company request carries the account the adapter must re-check before sending.
+    assert accounts and set(accounts) == {cleared}
     assert result["manifest"]["model"]["real_data_approval"] == "BD-CLEARANCE-TEST"
     drafted = [s for s in result["manifest"]["sections"] if s["mode"] == "ai"]
     assert all(s["status"] == "draft" for s in drafted)

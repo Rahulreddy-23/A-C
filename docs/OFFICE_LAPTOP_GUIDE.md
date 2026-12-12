@@ -5,15 +5,14 @@ This guide takes you from a fresh office laptop to Word drafts, a gap list and a
 How the pieces fit:
 
 ```
-Office laptop (this tool)                          BD tenant (Power Automate)
+Office laptop (this tool)                          GitHub Copilot (company seat)
 ADO --read-only--> snapshot -> trace -> gaps
-                   section evidence ---HTTPS--->  When an HTTP request is received
-                                                    -> Run a prompt (approved Basic GPT)
-                   validator <--- claims JSON ---   -> Response
+                   section evidence ---HTTPS--->  one tool-less Copilot session
+                   validator <--- claims JSON ---
                    -> Word drafts + manifests
 ```
 
-- Only the **AI writing step** leaves the laptop, and only to the BD tenant flow.
+- Only the **AI writing step** leaves the laptop, and only to the cleared GitHub Copilot account.
 - The tool never writes to ADO. It reads with a read-only PAT, and the code also blocks writes.
 - Personal Claude/OpenAI keys never receive company data. The code refuses this whatever the settings say.
 
@@ -27,14 +26,15 @@ ADO --read-only--> snapshot -> trace -> gaps
 | Which work items are in scope | A list of requirement/specification URLs or IDs, or an area path |
 | Test plan IDs and the release label (e.g. `1.0`) | ADO → Test Plans |
 | Folder of the current design documents (SAD/SDD Word files) | Your DHF library, copied locally |
-| BD sandbox access to Power Automate with AI Builder **Run a prompt** | Part 6 |
-| The clearance reference for using this dataset in the sandbox | The BD approval (email subject and date, or ticket number) |
+| A GitHub account with your company's Copilot Business seat, and the GitHub CLI | Part 6 |
+| The clearance reference for sending this dataset to GitHub Copilot | The BD approval (email subject and date, or ticket number) |
 
 ## Part 1. Install the tools (once)
 
 ```powershell
 winget install --id Git.Git -e
 winget install --id astral-sh.uv -e
+winget install --id GitHub.cli -e
 ```
 
 Close PowerShell and open a new one so the commands are found. Check:
@@ -91,16 +91,14 @@ DHF_PRODUCT_SUBJECT=<one-line subject>
 DHF_RELEASE=<release, e.g. 1.0>
 DHF_TEMPLATE_SET=bd
 
-# AI drafting through the BD tenant only
-DHF_PROVIDER=copilotstudio
-DHF_COPILOT_MODE=http
-DHF_COPILOT_FLOW_URL=<filled in Part 6>
-DHF_COPILOT_USAGE=estimated
+# AI drafting through GitHub Copilot only
+DHF_PROVIDER=copilot
+DHF_MODEL_COPILOT=auto
 DHF_REAL_DATA_APPROVAL=<clearance reference>
 DHF_REAL_DATA_DESTINATION_SHA256=<filled in Part 6>
 ```
 
-- Company evidence requires both the clearance reference and the fingerprint of the approved destination. Draft manifests record the clearance reference.
+- Company evidence requires both the clearance reference and the fingerprint of the cleared account. Draft manifests record the clearance reference.
 - Do **not** put `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` on this laptop.
 
 ## Part 4. Tell the tool what to read (scope and mapping)
@@ -157,58 +155,37 @@ This reads ADO, finds gaps, builds the trace matrix and the explorer, and makes 
 
 If step 1 prints skipped classes (unmapped types, out-of-scope results), fix the mapping or scope and run again.
 
-## Part 6. Build the Copilot flow (in the BD sandbox)
+## Part 6. Sign in to GitHub Copilot
 
-**6a. The prompt.** In the Citizen Development Sandbox, create one AI Builder prompt named `DHF section drafter`:
-1. Choose the approved **Basic GPT** model.
-2. Paste the instructions: everything in `specs/prompts/copilot.generic_drafter.md` **after** the second `---` line, unchanged.
-3. Add eight **Text** inputs: `request_id`, `prompt_id`, `prompt_version`, `instructions`, `facts_json`, `evidence_json`, `output_schema_json`, `max_claims`.
-4. Set the output to **JSON**, using the `claims_json` contents of `tests/fixtures/copilot_response.json` as the example shape.
+**6a. Sign in** with the account that holds the company Copilot seat:
 
-**6b. The flow.** In Power Automate, create an instant cloud flow:
-1. Trigger **When an HTTP request is received**. Use `tests/fixtures/copilot_request.json` to generate its schema.
-2. **Run a prompt**: pick `DHF section drafter` and bind each of the eight inputs to the trigger field with the same name. Use `string(triggerBody()?['prompt_version'])` and `string(triggerBody()?['max_claims'])` for the two numeric fields.
-3. **Response**, status 200, body:
-   ```json
-   {
-     "request_id": "@{triggerBody()?['request_id']}",
-     "claims_json": "@{string(<Run a prompt output JSON>)}",
-     "model": "<the model name shown in the tenant>"
-   }
-   ```
-   If the prompt fails or refuses, respond with `{"request_id": "...", "status": "failed"}` (or `"refused"`). The tool then puts a "write this section by hand" placeholder in the draft instead of crashing.
-4. Save, then copy the trigger's **HTTP URL** into `.env` as `DHF_COPILOT_FLOW_URL`. That URL is a secret: never put it in chat, screenshots or git.
+```powershell
+gh auth login
+```
 
-If your tenant blocks the HTTP trigger, use the OneDrive folder mode. Set `DHF_COPILOT_MODE=folder` and `DHF_COPILOT_EXCHANGE_DIR` to the dedicated folder synced to the approved BD account, and ask Rahul for the folder-flow recipe.
+If you must use a token instead, put a fine-grained token in `.env` as `COPILOT_GITHUB_TOKEN`. Classic `ghp_` tokens don't work.
 
-**6c. Record the approved destination.** Verify the exact flow or synced folder with the BD owner under the clearance reference. Then run:
+**6b. Record the cleared account.** Confirm that the clearance reference covers this account, then run:
 
 ```powershell
 uv run python tools/office_check.py --destination-fingerprint
 ```
 
-Copy the fingerprint it prints to `DHF_REAL_DATA_DESTINATION_SHA256` in `.env`. Run `uv run python tools/office_check.py --online` before continuing. If the trigger URL or folder changes, verify the new destination with the BD owner before recording its fingerprint.
+Copy the fingerprint it prints to `DHF_REAL_DATA_DESTINATION_SHA256` in `.env`, then run `uv run python tools/office_check.py --online`. Signing in as someone else changes the fingerprint, and the tool then refuses to send company data.
+
+The first call downloads the Copilot runtime from GitHub. If the office network blocks it, ask IT before going further.
 
 ## Part 7. Test one section before the whole document
-
-**7a. Preview a request** (sends nothing):
-
-```powershell
-uv run dhf copilot-request sstr anomaly_assessment --release <release> --db out/real/evidence.sqlite
-```
-
-The preview contains company evidence. Open it locally and use it only in the approved BD sandbox.
-
-**7b. One real call:**
 
 ```powershell
 uv run dhf generate-section sstr anomaly_assessment --release <release> --db out/real/evidence.sqlite --debug
 ```
 
-- A positive validated claim count shows that the flow returned claims that passed local validation. For zero claims, check the run output for a drafting failure and inspect the generated result.
-- `reason=provider_error` means the flow URL is wrong or the flow failed. Check the run history in Power Automate.
-- For timeouts, check the flow run history. The local timeout defaults to 120 seconds. Set `DHF_COPILOT_TIMEOUT_S=300` in `.env` if the flow needs longer.
-- Compare the credit use with the tenant **Monitor** tab. The local credit count is an estimate.
+- A positive validated claim count shows that Copilot returned claims that passed local validation. For zero claims, check the run output for a drafting failure.
+- `reason=provider_error` usually means the sign-in, the Copilot seat or the model name is wrong. Company policy decides which models `DHF_MODEL_COPILOT` may name.
+- `reason=account_not_cleared` means the signed-in account changed.
+- For timeouts, set `DHF_COPILOT_TIMEOUT_S=300` in `.env`. The default is 180 seconds.
+- GitHub billing is authoritative for credit use.
 
 ## Part 8. Full run
 
@@ -220,7 +197,7 @@ Drafts land in `out/real/docs/` as Word (`.docx`), Markdown and a manifest. Each
 
 To rerun drafting without reading ADO again: `uv run python tools/real_run.py --skip-ingest --docs sstr`. Sections already drafted come from the cache and cost nothing.
 
-Credits: the tool stops at `DHF_COPILOT_CREDIT_CAP` (400 by default) and at `DHF_COPILOT_CREDITS_PER_RUN` (250) per run. Watch the Monitor tab. The sandbox has a monthly limit.
+Credits: the tool stops at `DHF_COPILOT_CREDIT_CAP` per month (500 by default) and at `DHF_COPILOT_CREDITS_PER_RUN` (200) per run. A Copilot Business seat includes 1,900 AI credits a month, pooled across the company, and extra usage is billed unless an admin turns it off.
 
 ## Part 9. Test the product data (is it right?)
 
@@ -270,9 +247,9 @@ uv run dhf serve --db out/real/evidence.sqlite --documents out/real/docs --outpu
 |---|---|
 | `ADO rejected APP_ADO_PAT` | PAT wrong, expired, or missing Work Items (Read) |
 | `refused above max_items` | Scope too wide; add seeds or raise `max_items` in the scope |
-| `External APIs require exclusively synthetic evidence` | `DHF_REAL_DATA_APPROVAL` is empty, or `DHF_PROVIDER` isn't `copilotstudio` |
-| `Configure DHF_COPILOT_FLOW_URL` | Part 6 isn't finished |
-| `Copilot credit cap reached` | Local cap reached; check Monitor before raising it |
+| `External APIs require exclusively synthetic evidence` | `DHF_REAL_DATA_APPROVAL` is empty, or `DHF_PROVIDER` isn't `copilot` |
+| `Sign in to GitHub Copilot first` | Run `gh auth login` (Part 6) |
+| `Copilot credit cap reached` | Local cap reached; check GitHub billing before raising it |
 | `dhf command not found` | Run through `uv run ...` from the `A-C` folder |
 
 ## Before the demo

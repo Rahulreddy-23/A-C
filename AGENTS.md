@@ -22,7 +22,7 @@ Read this file and `docs/BRIEF.md` before every task. `docs/BRIEF.md` is the pro
 - Python 3.12, `uv` for environment and dependencies
 - `typer` (CLI), `pydantic` v2 (models), `httpx` (HTTP), stdlib `sqlite3` (evidence store), `jinja2` (templates), `pyyaml`, `python-docx` plus raw OOXML (DOCX and tracked changes)
 - Dev: `pytest`, `respx` (HTTP mocking), `ruff`
-- LLM SDKs: `anthropic`, `openai` — only inside `src/dhf/llm/adapters/`
+- LLM SDKs: `anthropic`, `openai`, `microsoft-copilot-sdk` (GitHub Copilot) — only inside `src/dhf/llm/adapters/`
 - The ADO mock uses stdlib `http.server`.
 - No web framework, ORM, LangChain or vector DB. Ask in the PR before adding any dependency not listed here, and justify it.
 
@@ -44,7 +44,7 @@ src/dhf/
   graph/       SQLite evidence store, named queries, revision tracking
   trace/       RTM, coverage, gap + consistency rules engine
   generate/    template-spec engine, section pipeline, claim validator
-  llm/         provider interface, adapters (anthropic, openai, mock), cache, budget ledger
+  llm/         provider interface, adapters (copilot, anthropic, openai, mock), cache, budget ledger
   render/      markdown, docx (incl. tracked changes), diagrams
   review/      docs-repo PR workflow, manifests, baselines, readiness check
   impact/      change detection, staleness, selective regeneration
@@ -76,14 +76,15 @@ out/                 generated artifacts (gitignored)
    - Test tooling in `tools/` (the ADO mock and the optional seeder) is separate from the product. `src/` never imports from `tools/` and never calls `/_mock/` endpoints.
    - The product uses `APP_ADO_PAT`. The mock rejects that token on any write outside the docs repo, and a test proves it.
    - The seeder uses `SEED_ADO_PAT` and refuses to run unless `--confirm-org <name>` matches the configured org.
-4. **Prompts, templates, rules and schemas are data, not code.** They live in `specs/` so they can be ported to Copilot Studio unchanged. No prompt text inside Python beyond trivial glue.
-5. **Each pipeline step is a pure function with JSON-serializable input and output.** One step = one future Power Automate flow or Copilot Studio prompt-tool call.
-6. **Provider-agnostic LLM layer.** One interface with adapters for Anthropic, OpenAI and `mock`. Model names come from config. **Tests and CI never call paid APIs.**
+4. **Prompts, templates, rules and schemas are data, not code.** They live in `specs/` so they can be reviewed and ported unchanged. No prompt text inside Python beyond trivial glue.
+5. **Each pipeline step is a pure function with JSON-serializable input and output.** One step = one separately runnable call.
+6. **Provider-agnostic LLM layer.** One interface with adapters for GitHub Copilot, Anthropic, OpenAI and `mock`. Copilot is the product's AI path (see docs/DECISIONS.md). Model names come from config. **Tests and CI never call paid APIs.**
 7. **Budget guard.** The owner's **hard cap is $2.50 for Anthropic and $4.00 for OpenAI for the whole hackathon** (set 2026-10-13; OpenAI includes an extra $1.50 for model comparisons). That covers every paid call by Codex, the reviewer and demo runs, cumulatively.
    - Estimate tokens before every call and enforce a per-run cap (`DHF_MAX_USD_PER_RUN`, default 0.25).
    - Keep a persisted cumulative ledger (`out/ledger.json`). Codex's own build-time calls stop at `DHF_BUILD_BUDGET_USD` (1.50). Nothing may push actual plus reserved spend past the provider's hard cap: `DHF_HARD_CAP_USD_ANTHROPIC` = 2.50, `DHF_HARD_CAP_USD_OPENAI` = 4.00.
    - Cache responses by `sha256(prompt_id + prompt_version + model + canonical_json(evidence_pack))`. Cache hits are free.
-   - Temperature 0.
+   - Temperature 0 where the provider supports it (the Copilot SDK does not).
+   - GitHub Copilot is billed in AI credits, not USD: `DHF_COPILOT_CREDIT_CAP` per month and `DHF_COPILOT_CREDITS_PER_RUN` per run.
 8. **Synthetic data only** goes to external LLM APIs. Never commit real company data. Never read or commit `docs/*.pdf`.
    - The owner's dataset in `Hackathon_2026/` is company data. It is gitignored and is processed locally only: deterministic import, gaps and the explorer, with outputs under `out/`.
    - Committed docs describe product behaviour, not dataset contents (no IDs, names or text from it).

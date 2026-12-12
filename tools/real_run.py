@@ -2,7 +2,7 @@
 
 Usage: uv run python tools/real_run.py [--docs sstr,sad,sdd] [--no-ai] [--skip-ingest]
 
-Steps: read-only ADO ingest -> gaps -> RTM -> AI drafts (Copilot Studio) -> explorer
+Steps: read-only ADO ingest -> gaps -> RTM -> AI drafts (GitHub Copilot) -> explorer
 -> findings review sheet. Everything lands in out/real/, which git ignores.
 """
 
@@ -51,10 +51,10 @@ def main() -> None:
     step("2. Find gaps", ["gaps", "--db", DB, "--output-dir", str(OUT)])
     step("3. Trace matrix", ["rtm", "--release", release, "--db", DB, "--output-dir", str(OUT)])
     if not options.no_ai:
-        if setting("DHF_PROVIDER") != "copilotstudio":
-            sys.exit("\nStopped: DHF_PROVIDER must be copilotstudio for company data.")
+        if setting("DHF_PROVIDER") != "copilot":
+            sys.exit("\nStopped: DHF_PROVIDER must be copilot for company data.")
         try:
-            run_cap = float(setting("DHF_COPILOT_CREDITS_PER_RUN", "250"))
+            run_cap = float(setting("DHF_COPILOT_CREDITS_PER_RUN", "200"))
         except ValueError:
             run_cap = -1
         if not math.isfinite(run_cap) or run_cap < 0:
@@ -63,12 +63,12 @@ def main() -> None:
         remaining = run_cap
         for doc in dict.fromkeys(docs):
             step(
-                f"4. Draft {doc.upper()} (Copilot Studio)",
+                f"4. Draft {doc.upper()} (GitHub Copilot)",
                 [
                     "generate",
                     doc,
                     "--provider",
-                    "copilotstudio",
+                    "copilot",
                     "--release",
                     release,
                     "--db",

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from dhf.config import setting
 from dhf.generate.validator import ID_PATTERN, validate_claims
 from dhf.graph.queries import fingerprint, prompt_pack, query
-from dhf.llm import LLM, BudgetExceeded, canonical, combine_usage_sources
+from dhf.llm import LLM, BudgetExceeded, canonical
 from dhf.llm.errors import DraftingUnavailable
 from dhf.llm.tokens import estimate_tokens
 from dhf.models import strict_claims_schema
@@ -457,14 +457,11 @@ def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict
     pack = section_pack(section, graph, params)
     responses = []
     prompts = []
-    usage_sources = []
     tier = section.get("model_tier", "default")
+    answered: list[str] = []
     model = {"provider": llm.provider, "name": llm.model_for(tier), "tier": tier}
-    if llm.provider == "copilotstudio":
-        model["requested_tier"] = tier
-        model["tier"] = "basic"
-        if section["mode"] == "ai" and llm.real_data_approval:
-            model["real_data_approval"] = llm.real_data_approval
+    if section["mode"] == "ai" and llm.real_data_approval:
+        model["real_data_approval"] = llm.real_data_approval
     if section["mode"] == "ai":
         prompt = load_prompt(section["prompt"])
         prompts = [{k: prompt[k] for k in ("id", "version", "sha256")}]
@@ -479,12 +476,10 @@ def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict
                     prompt["max_output_tokens"],
                     model_tier=tier,
                 )
-                if llm.provider == "copilotstudio":
-                    usage_sources.append(llm.last_usage_source)
-                if llm.provider == "copilotstudio" and llm.last_model:
-                    if model["name"] != llm.model_for(tier) and model["name"] != llm.last_model:
-                        raise DraftingUnavailable("model_mismatch", "copilotstudio")
-                    model["name"] = llm.last_model
+                if llm.provider == "copilot" and llm.last_model:
+                    # Fusion may answer each chunk with a different model: record them all.
+                    answered.append(llm.last_model)
+                    model["name"] = " + ".join(dict.fromkeys(answered))
                 chunk_ids = {a["id"] for a in chunk["evidence"]}
                 validation_pack = {
                     "facts": chunk["facts"],
@@ -511,8 +506,6 @@ def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict
             )
             return {**finish_section(section, pack, [], prompts, failure.details), "model": model}
     result = {**finish_section(section, pack, responses, prompts), "model": model}
-    if section["mode"] == "ai" and llm.provider == "copilotstudio":
-        result["usage_source"] = combine_usage_sources(usage_sources)
     if section["mode"] == "ai":
         result["evidence_reduction"] = reduction
     return result
@@ -539,22 +532,7 @@ def assemble(spec: dict, graph: dict, params: dict, sections: list[dict], contex
         "prompts": list(prompts.values()),
         "model": context["model"],
         "llm_cost_usd": context["llm_cost_usd"],
-        **(
-            {
-                "copilot_credits": context["copilot_credits"],
-                "usage_source": combine_usage_sources(
-                    [
-                        s.get("usage_source", "reported")
-                        for s in sections
-                        if s.get("model", {}).get("provider") == "copilotstudio"
-                        and s["mode"] == "ai"
-                        and s["status"] != "ai_unavailable"
-                    ]
-                ),
-            }
-            if "copilot_credits" in context
-            else {}
-        ),
+        **({"copilot_credits": context["copilot_credits"]} if "copilot_credits" in context else {}),
         "source_snapshot": [
             {
                 "artifact_id": a["id"],
@@ -604,27 +582,6 @@ def generate_document(
     start = time.monotonic()
     initial_cost, initial_hits, initial_calls = llm.run_spend, llm.hits, llm.calls
     expanded = expand_sections(spec, graph)
-    if llm.provider == "copilotstudio" and setting("DHF_COPILOT_MODE", "http") == "folder":
-        jobs = []
-        for section in expanded:
-            if section["mode"] != "ai":
-                continue
-            try:
-                prompt, chunks, _ = prepare_ai(section, section_pack(section, graph, params))
-            except EvidenceOverBudget:
-                continue  # The ordinary section path records its human placeholder.
-            jobs.extend(
-                (
-                    prompt["id"],
-                    prompt["version"],
-                    prompt["body"],
-                    chunk,
-                    prompt["max_output_tokens"],
-                    section.get("model_tier", "default"),
-                )
-                for chunk in chunks
-            )
-        llm.preload_copilot_folder(doc, jobs)
     sections = [generate_section(section, graph, params, llm) for section in expanded]
     version = (
         subprocess.run(
@@ -640,16 +597,11 @@ def generate_document(
         "template_sha256": template_digest(template),
         "model": {
             "provider": llm.provider,
-            "name": llm.last_model or llm.model,
-            **({"tier": "basic"} if llm.provider == "copilotstudio" else {}),
+            "name": llm.model,  # sections record the models that answered
             **({"real_data_approval": llm.real_data_approval} if llm.real_data_approval else {}),
         },
-        "llm_cost_usd": 0 if llm.provider == "copilotstudio" else llm.run_spend - initial_cost,
-        **(
-            {"copilot_credits": llm.run_spend - initial_cost}
-            if llm.provider == "copilotstudio"
-            else {}
-        ),
+        "llm_cost_usd": 0 if llm.provider == "copilot" else llm.run_spend - initial_cost,
+        **({"copilot_credits": llm.run_spend - initial_cost} if llm.provider == "copilot" else {}),
         "telemetry": {
             "seconds": time.monotonic() - start,
             "cache_hits": llm.hits - initial_hits,

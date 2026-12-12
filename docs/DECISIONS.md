@@ -404,3 +404,14 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - No temperature or output-token limit exists, so drafts are reproducible only through the cache, and the reservation is an estimate rather than a hard bound.
   - The SDK is young (PyPI marks it alpha) and downloads a native runtime on first use.
   - Manifests with provider `copilotstudio` can no longer be regenerated.
+
+## ADR-051 — Copilot Fusion levels and GitHub sign-in (2026-12-12)
+
+- **Context:** The owner wants a normal model for easy work and a strong one for hard work, chosen by Copilot rather than by our own router, and a GitHub sign-in for a website that will later be shared. The demo runs on a laptop.
+- **Decision:**
+  - The existing section tiers map to Fusion levels: default to `fusion:standard`, analytical to `fusion:high`, falling back to standard when the plan refuses it.
+  - GitHub OAuth web flow, admitting only the usernames in `DHF_GITHUB_ALLOWED`. It replaces access links when configured. The user's token is held in memory and is the only identity used for that user's drafts.
+- **Consequences:**
+  - Hosting is a separate piece of work: HTTPS and a public URL, session expiry, per-person credit caps (they are shared today), and the local-processing rule for company data on a server.
+  - Each person who drafts company data needs their account fingerprint in `DHF_REAL_DATA_DESTINATION_SHA256`.
+  - Fusion may use models from several vendors; the company's Copilot policy decides which.

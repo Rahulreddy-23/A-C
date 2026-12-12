@@ -357,13 +357,13 @@ def test_recorded_clearance_unlocks_company_evidence_for_the_cleared_account_onl
         with pytest.raises(ValueError, match="exclusively synthetic"):
             generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
     llm = LLM("copilot", tmp_path / "company", Cleared())
-    monkeypatch.setattr(copilot, "destination_fingerprint", lambda: "b" * 64)
+    monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: "b" * 64)
     monkeypatch.setenv("DHF_REAL_DATA_DESTINATION_SHA256", cleared)
     with pytest.raises(ValueError, match="does not match"):
         generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
     assert not accounts
 
-    monkeypatch.setattr(copilot, "destination_fingerprint", lambda: cleared)
+    monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: cleared)
     result = generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
     # Every company request carries the account the adapter must re-check before sending.
     assert accounts and set(accounts) == {cleared}

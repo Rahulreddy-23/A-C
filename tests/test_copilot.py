@@ -69,11 +69,11 @@ def test_request_is_tool_less_and_settles_reported_credits(tmp_path, monkeypatch
     session = seen["sessions"][0]
     assert session["tools"] == {"available_tools": []}
     assert session["system_message"] == {"mode": "replace", "content": "Write claims"}
-    assert session["model"] is None  # "auto" leaves the choice to the account
+    assert session["model"] == "fusion"  # Copilot picks the model
     assert json.loads(seen["sent"][0][0]) == PACK
-    assert llm.last_model == "gpt-test"
+    assert llm.last_model == "gpt-test (fusion:standard)"
     assert llm.generate("test", 1, "Write claims", PACK, 100) == {"claims": []}
-    assert (llm.calls, llm.hits, llm.last_model) == (1, 1, "gpt-test")
+    assert (llm.calls, llm.hits, llm.last_model) == (1, 1, "gpt-test (fusion:standard)")
     status = llm.budget_status()
     assert status["actual_credits"] == pytest.approx(0.003)
     assert status["reserved_credits"] == pytest.approx(0)
@@ -116,3 +116,31 @@ def test_adapter_refuses_an_uncleared_account_before_sending(monkeypatch):
         copilot.CopilotAdapter().complete("auto", "p", PACK, 100, account="0" * 64)
     assert error.value.details["reason"] == "account_not_cleared"
     assert not seen["sessions"] and not seen["sent"]
+
+
+def test_fusion_levels_follow_the_section_tier_and_fall_back(tmp_path, monkeypatch):
+    seen = fake_client(monkeypatch)
+    llm = LLM("copilot", tmp_path)
+    llm.generate("test", 1, "Easy", PACK, 100)
+    llm.generate("test", 1, "Hard", PACK, 100, model_tier="analytical")
+    levels = [s["github"]["capi"]["fusion_tier"] for s in seen["sessions"]]
+    assert levels == ["standard", "high"]
+    assert [s["model"] for s in seen["sessions"]] == ["fusion", "fusion"]
+    assert llm.last_model == "gpt-test (fusion:high)"
+
+    create = copilot.CopilotClient.create_session
+
+    async def plan_without_high(self, **options):
+        if options["github"]["capi"]["fusion_tier"] == "high":
+            raise RuntimeError('Auto preference "hydrafusion" is disabled')
+        return await create(self, **options)
+
+    monkeypatch.setattr(copilot.CopilotClient, "create_session", plan_without_high)
+    llm.generate("test", 1, "Hard too", PACK, 100, model_tier="analytical")
+    assert llm.last_model == "gpt-test (fusion:standard)"
+
+
+def test_signed_in_token_is_the_only_identity(monkeypatch):
+    seen = fake_client(monkeypatch)
+    copilot.CopilotAdapter("user-token").complete("auto", "p", PACK, 100)
+    assert seen["client"]["github"] == {"token": "user-token", "use_logged_in_user": False}

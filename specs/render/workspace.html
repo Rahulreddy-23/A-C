@@ -166,7 +166,7 @@ td:has(>.project-link){min-width:180px}
 .skeleton{display:grid;gap:10px;padding-top:6px}
 .skeleton i{display:block;height:12px;border-radius:3px;background:var(--chrome)}
 .skeleton i:nth-child(2n){width:72%}.skeleton i:nth-child(3n){width:48%}
-.startup{display:grid;place-items:center;height:100%;padding:24px;color:var(--muted)}
+.startup{display:grid;place-content:center;justify-items:center;gap:16px;height:100%;padding:24px;color:var(--muted)}
 details>summary{cursor:pointer;color:var(--primary);font-weight:600}
 details[open]>summary{margin-bottom:8px}
 @media (max-width:1100px){.cols{grid-template-columns:minmax(0,1fr)}}
@@ -299,7 +299,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options});
   const type = response.headers.get('Content-Type') || '';
   const result = type.includes('json') ? await response.json() : {};
-  if (!response.ok) throw Object.assign(new Error(result.error || 'The request failed.'), {action: result.action, status: response.status});
+  if (!response.ok) throw Object.assign(new Error(result.error || 'The request failed.'), {action: result.action, status: response.status, github: result.github});
   return result;
 }
 const send = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value ?? {})});
@@ -1087,6 +1087,11 @@ async function start() {
   try { ctx.session = await api('/api/session'); }
   catch (error) { throw refused || error; }
   $('who').textContent = ctx.session.actor;
+  if (ctx.session.github) {
+    const out = h('button', {type: 'button', class: 'btn quiet', text: 'Sign out'});
+    out.addEventListener('click', async () => { await api('/api/session', {method: 'DELETE'}); location.reload(); });
+    $('who').after(out);
+  }
   await loadProjects();
   let saved = null;
   try { saved = localStorage.getItem('dhf-project'); } catch {}
@@ -1108,7 +1113,10 @@ async function start() {
 // Reload so start() signs in with it, also when the page is showing a sign-in message.
 window.addEventListener('hashchange', () => { if (location.hash.includes('access=')) location.reload(); });
 // The server says which case applies; no status means the workspace is not running at all.
-start().catch(error => { $('startup-text').textContent = error.status ? error.message : 'The workspace is not running. Start it with: uv run dhf serve --project-id my-project'; });
+start().catch(error => {
+  $('startup-text').textContent = error.status ? error.message : 'The workspace is not running. Start it with: uv run dhf serve --project-id my-project';
+  if (error.github) $('startup-text').after(h('a', {class: 'btn', href: '/api/github/login', text: 'Sign in with GitHub'}));
+});
 })();
 </script>
 </body>

@@ -67,13 +67,15 @@ class LLM:
         run_cap: float | None = None,
         build_cap: float | None = None,
         total_cap: float | None = None,
+        github_token: str | None = None,
     ) -> None:
         self.provider = provider
+        self.github_token = github_token  # the signed-in person's; None uses this machine's
         defaults = {
             "mock": "mock-v2",
             "openai": "gpt-4.1-mini",
             "anthropic": "claude-haiku-5-5",
-            "copilot": "auto",
+            "copilot": "fusion:standard",
         }
         self.model = setting(f"DHF_MODEL_{provider.upper()}", defaults.get(provider, ""))
         root = root or Path(setting("DHF_CACHE_ROOT", "out"))
@@ -126,7 +128,7 @@ class LLM:
             elif provider == "copilot":
                 from dhf.llm.adapters.copilot import CopilotAdapter
 
-                adapter = CopilotAdapter()
+                adapter = CopilotAdapter(github_token)
             else:
                 raise ValueError("Unknown provider")
         self.adapter = adapter
@@ -142,10 +144,11 @@ class LLM:
             return
         from dhf.llm.adapters.copilot import destination_fingerprint
 
-        recorded = setting("DHF_REAL_DATA_DESTINATION_SHA256").strip().lower()
-        if destination_fingerprint() != recorded:
+        recorded = setting("DHF_REAL_DATA_DESTINATION_SHA256").lower()
+        account = destination_fingerprint(self.github_token)
+        if account not in [value.strip() for value in recorded.split(",")]:
             raise ValueError("Copilot account does not match the recorded company-data approval")
-        self.cleared_account = recorded
+        self.cleared_account = account
 
     def model_for(self, tier: str = "default") -> str:
         if tier not in ("default", "analytical"):
@@ -154,7 +157,7 @@ class LLM:
         if tier == "analytical":
             model = setting(
                 "DHF_MODEL_" + self.provider.upper() + "_ANALYTICAL",
-                "gpt-5.4-mini" if self.provider == "openai" else self.model,
+                {"openai": "gpt-5.4-mini", "copilot": "fusion:high"}.get(self.provider, self.model),
             )
         if self.provider == "openai" and "nano" in model:
             raise ValueError("Nano models are disabled by the review policy")

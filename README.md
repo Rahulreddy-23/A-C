@@ -222,7 +222,11 @@ Set `DHF_PROVIDER` in `.env` or choose a provider per command with `--provider`.
 
 Paid calls go through a cost ledger (`out/ledger.json`) with per-run and total spending caps (Copilot credits are capped per run and per month). Responses are cached, and cache hits are free. Company evidence reaches only GitHub Copilot, and only with a recorded clearance and the fingerprint of the cleared account. Personal API providers require synthetic evidence.
 
-The Copilot SDK downloads its runtime from GitHub on first use, so the first draft needs network access. It has no temperature setting, so a redraft without the cache can be worded differently. With `DHF_MODEL_COPILOT=auto` the account picks the model, and each section's manifest records which one wrote it.
+The Copilot SDK downloads its runtime from GitHub on first use, so the first draft needs network access. It has no temperature setting, so a redraft without the cache can be worded differently.
+
+**Two modes.** Copilot Fusion picks the model. Ordinary sections use `fusion:standard`; judgement-heavy ones (risk analysis, release conclusion, design review, proposals) use `fusion:high`, or standard if your Copilot plan lacks it. Each section's manifest records the model and level that ran.
+
+**Sign in with GitHub.** In `.env`, set `DHF_GITHUB_CLIENT_ID` and `DHF_GITHUB_CLIENT_SECRET` from a GitHub OAuth App (callback `http://127.0.0.1:8765/api/github/callback`) and list allowed usernames in `DHF_GITHUB_ALLOWED`. The workspace then replaces its one-time links with a sign-in button, and each person's drafts use their own Copilot credits. Tokens stay in memory. The workspace still listens on this computer only; hosting it for a team is not built yet.
 
 ## Scripted CLI onboarding
 

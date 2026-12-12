@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -16,14 +17,14 @@ from dhf.llm.errors import DraftingUnavailable, provider_error
 from dhf.models import strict_claims_schema
 
 
-def _with_client(work: Callable[[CopilotClient], Awaitable[Any]]) -> Any:
+def _with_client(work: Callable[[CopilotClient], Awaitable[Any]], token: str | None = None) -> Any:
     """Run `work` on a client with nothing switched on and nothing kept afterwards.
 
     mode="empty" gives no tools, custom instructions, environment context or stored
     history; the session folder is temporary.
     """
     os.environ.setdefault("COPILOT_TELEMETRY_DISABLED", "true")
-    token = setting("COPILOT_GITHUB_TOKEN")
+    token = token or setting("COPILOT_GITHUB_TOKEN")
 
     async def run() -> Any:
         # ignore_cleanup_errors: Windows can keep the runtime's files locked briefly.
@@ -31,7 +32,8 @@ def _with_client(work: Callable[[CopilotClient], Awaitable[Any]]) -> Any:
             async with CopilotClient(
                 mode="empty",
                 runtime=RuntimeConnection.for_default(base_directory=home),
-                github={"token": token} if token else None,
+                # A given token is the only identity: never fall back to this machine's.
+                github={"token": token, "use_logged_in_user": False} if token else None,
             ) as client:
                 return await work(client)
 
@@ -45,10 +47,10 @@ async def _fingerprint(client: CopilotClient) -> str:
     return hashlib.sha256(f"copilot\0{status.host}\0{status.login}".encode()).hexdigest()
 
 
-def destination_fingerprint() -> str:
+def destination_fingerprint(token: str | None = None) -> str:
     """Identify the signed-in GitHub account without naming it."""
     try:
-        return _with_client(_fingerprint)
+        return _with_client(_fingerprint, token)
     except ValueError:
         raise
     except Exception as exc:
@@ -56,6 +58,9 @@ def destination_fingerprint() -> str:
 
 
 class CopilotAdapter:
+    def __init__(self, github_token: str | None = None) -> None:
+        self.github_token = github_token
+
     def complete(
         self,
         model: str,
@@ -72,14 +77,17 @@ class CopilotAdapter:
         """
         usage: list[AssistantUsageData] = []
 
-        async def work(client: CopilotClient) -> str | None:
-            if account and await _fingerprint(client) != account:
-                raise DraftingUnavailable("account_not_cleared", "copilot")
+        async def ask(client: CopilotClient, mode: str) -> str | None:
+            # "fusion:<tier>" lets Copilot pick and combine models at that level.
+            name, _, tier = mode.partition(":")
+            github: dict = {"telemetry_enabled": False}
+            if tier:
+                github["capi"] = {"fusion_tier": tier}
             async with await client.create_session(
-                model=None if model == "auto" else model,
+                model=None if name == "auto" else name,
                 system_message={"mode": "replace", "content": prompt},
                 tools={"available_tools": []},
-                github={"telemetry_enabled": False},
+                github=github,
             ) as session:
                 session.on(
                     lambda event: (
@@ -95,8 +103,24 @@ class CopilotAdapter:
                 )
                 return reply.data.content if reply else None
 
+        used = model
+
+        async def work(client: CopilotClient) -> str | None:
+            nonlocal used
+            if account and await _fingerprint(client) != account:
+                raise DraftingUnavailable("account_not_cleared", "copilot")
+            try:
+                return await ask(client, used)
+            except Exception as exc:
+                # Some plans lack the higher Fusion levels; standard is the floor.
+                refused = re.search(r"disabled|unavailable|not available", str(exc))
+                if usage or not refused or used not in ("fusion:high", "fusion:max"):
+                    raise
+                used = "fusion:standard"
+                return await ask(client, used)
+
         try:
-            content = _with_client(work)
+            content = _with_client(work, self.github_token)
         except DraftingUnavailable:
             raise
         except TimeoutError:
@@ -122,5 +146,6 @@ class CopilotAdapter:
             "input_tokens": sum(call.input_tokens or 0 for call in usage),
             "output_tokens": sum(call.output_tokens or 0 for call in usage),
         }
-        output["_model"] = usage[-1].model if usage else model
+        answered = usage[-1].model if usage else "unknown"
+        output["_model"] = f"{answered} ({used})"  # the manifest shows the level that really ran
         return output

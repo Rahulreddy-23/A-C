@@ -125,6 +125,19 @@ All 4 AI sections reached `draft` (models reported: `gpt-6-luna`, `mai-code-2-fl
 
 Not verified: a run from a company Copilot Business seat, Windows, and SAD/SDD/sFMEA/DRR on Copilot.
 
+## Copilot Fusion modes and GitHub sign-in (2026-12-12, ADR-051)
+
+Live, synthetic Kestrel data, on an account whose plan has Fusion standard only:
+
+```
+purpose_scope      draft | gpt-6-luna (fusion:standard)
+release_conclusion draft | gpt-6-luna (fusion:standard)   # asked for high, plan refused it
+```
+
+`uv run pytest -q` → `201 passed`; ruff clean. The sign-in screen and its redirect to GitHub were checked in a browser with a placeholder client ID.
+
+Not verified: a real sign-in (needs the owner's GitHub OAuth App), whether that app's user token is accepted by Copilot, and Fusion high on a plan that has it.
+
 ## Pending live verification
 - Full-document paid-provider narrative review remains optional; single-section OpenAI and Anthropic checks are recorded below. Tests and offline demo use mock.
 - Real ADO M11 — needs a real org; not part of the offline build.

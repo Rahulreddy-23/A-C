@@ -299,7 +299,11 @@ def make_workspace_server(
             with lock:
                 sessions[token] = actor
                 tokens[actor] = user_token
-            self.redirect("/", f"{cookie_name}={token}; Path=/; HttpOnly; SameSite=Strict")
+            self.redirect(
+                "/",
+                f"{cookie_name}={token}; Path=/; HttpOnly; SameSite=Strict",
+                f"{cookie_name}_state=; Path=/api/github; Max-Age=0; HttpOnly; SameSite=Lax",
+            )
 
         def sign_out(self) -> None:
             with lock:

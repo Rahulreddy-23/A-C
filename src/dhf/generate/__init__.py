@@ -458,6 +458,7 @@ def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict
     responses = []
     prompts = []
     tier = section.get("model_tier", "default")
+    answered: list[str] = []
     model = {"provider": llm.provider, "name": llm.model_for(tier), "tier": tier}
     if section["mode"] == "ai" and llm.real_data_approval:
         model["real_data_approval"] = llm.real_data_approval
@@ -476,9 +477,9 @@ def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict
                     model_tier=tier,
                 )
                 if llm.provider == "copilot" and llm.last_model:
-                    if model["name"] != llm.model_for(tier) and model["name"] != llm.last_model:
-                        raise DraftingUnavailable("model_mismatch", "copilot")
-                    model["name"] = llm.last_model
+                    # Fusion may answer each chunk with a different model: record them all.
+                    answered.append(llm.last_model)
+                    model["name"] = " + ".join(dict.fromkeys(answered))
                 chunk_ids = {a["id"] for a in chunk["evidence"]}
                 validation_pack = {
                     "facts": chunk["facts"],
@@ -596,7 +597,7 @@ def generate_document(
         "template_sha256": template_digest(template),
         "model": {
             "provider": llm.provider,
-            "name": llm.last_model or llm.model,
+            "name": llm.model,  # sections record the models that answered
             **({"real_data_approval": llm.real_data_approval} if llm.real_data_approval else {}),
         },
         "llm_cost_usd": 0 if llm.provider == "copilot" else llm.run_spend - initial_cost,

@@ -44,7 +44,7 @@ src/dhf/
   graph/       SQLite evidence store, named queries, revision tracking
   trace/       RTM, coverage, gap + consistency rules engine
   generate/    template-spec engine, section pipeline, claim validator
-  llm/         provider interface, adapters (anthropic, openai, mock), cache, budget ledger
+  llm/         provider interface, adapters (copilot, anthropic, openai, mock), cache, budget ledger
   render/      markdown, docx (incl. tracked changes), diagrams
   review/      docs-repo PR workflow, manifests, baselines, readiness check
   impact/      change detection, staleness, selective regeneration

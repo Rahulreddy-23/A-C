@@ -144,3 +144,31 @@ def test_signed_in_token_is_the_only_identity(monkeypatch):
     seen = fake_client(monkeypatch)
     copilot.CopilotAdapter("user-token").complete("auto", "p", PACK, 100)
     assert seen["client"]["github"] == {"token": "user-token", "use_logged_in_user": False}
+
+
+def test_a_section_answered_by_several_fusion_models_still_drafts(tmp_path, monkeypatch):
+    import dhf.generate as generate
+    from dhf.generate import expand_sections, generate_section, load_spec
+    from dhf.ingest.fixtures import ingest_fixtures
+
+    graph = ingest_fixtures()
+    section = next(s for s in expand_sections(load_spec("sstr"), graph) if s["mode"] == "ai")
+    real = generate.prepare_ai
+
+    def two_chunks(section, pack):
+        prompt, chunks, reduction = real(section, pack)
+        return prompt, [chunks[0], {**chunks[0], "max_claims": 1}], reduction
+
+    models = iter(["model-a", "model-b"])
+
+    class Fusion:
+        def complete(self, *args, **kwargs):
+            usage = {"input_tokens": 1, "output_tokens": 1}
+            return {"claims": [], "_credits": 0.0, "_usage": usage, "_model": next(models)}
+
+    monkeypatch.setattr(generate, "prepare_ai", two_chunks)
+    result = generate_section(
+        section, graph, {"release": "1.1"}, LLM("copilot", tmp_path, Fusion())
+    )
+    assert result["status"] != "ai_unavailable"
+    assert result["model"]["name"] == "model-a + model-b"

@@ -834,14 +834,15 @@ function draftSection(doc, drafting, changes) {
 }
 
 /* traceability */
-const TRACE = {requirements: 'Requirements', design: 'Design', code: 'Code', verification: 'Verification', risk: 'Risk', gaps: 'Gap analysis'};
+const TRACE = {graph: 'Graph', requirements: 'Requirements', design: 'Design', code: 'Code', verification: 'Verification', risk: 'Risk', gaps: 'Gap analysis'};
 async function tracePage(tab) {
-  if (!TRACE[tab]) tab = 'requirements';
-  const {trace, groups} = await api(base() + '/traceability');
+  if (!TRACE[tab]) tab = 'graph';
+  const [{trace, groups}, graph] = await Promise.all([api(base() + '/traceability'), tab === 'graph' ? api(base() + '/traceability/graph') : null]);
   const title = head('Traceability', 'Requirement → architecture → design → code → tests → results → risk controls, computed from the evidence.',
-    trace.rows.length ? download(base() + '/rtm.csv', 'Export RTM (CSV)') : null, trace.rows.length ? external(base() + '/evidence', 'Open trace graph') : null);
+    trace.rows.length ? download(base() + '/rtm.csv', 'Export RTM (CSV)') : null, trace.rows.length ? external(base() + '/evidence', 'Open evidence explorer') : null);
   const tabs = h('nav', {class: 'tabs', 'aria-label': 'Traceability views'}, Object.entries(TRACE).map(([key, label]) => h('a', {href: at('traceability/') + key, text: label, 'aria-current': key === tab ? 'page' : null})));
   if (tab === 'gaps') return [title, tabs, gapView(groups)];
+  if (tab === 'graph') return [title, tabs, graph.nodes.length ? graphView(graph) : empty('No evidence yet', 'Fetch requirements, add inputs or read a repository to see how they trace.', link(at('github'), 'Read a repository', 'btn'), link(at('azure'), 'Fetch requirements', 'btn'))];
   if (!trace.rows.length) return [title, tabs, empty('No requirements yet', 'Fetch requirements from Azure DevOps, or add an SRD, PRD or software specification to a document.', link(at('documents/sad'), 'Add inputs', 'btn primary'))];
   const levels = {requirements: null, design: ['architecture', 'design'], code: ['code'], verification: ['verification'], risk: ['risk']}[tab];
   const coverage = trace.coverage.filter(c => !levels || levels.includes(c.id));
@@ -850,6 +851,121 @@ async function tracePage(tab) {
     section('Coverage', 'of ' + plural(trace.rows.length, trace.subject === 'system_req' ? 'system requirement' : 'software requirement') + (tab === 'verification' ? ' · ' + trace.passed + ' with every latest result passed' : ''), bars(coverage),
       blind.length ? note(blind.map(c => c.label).join(', ') + ': the inputs cannot record this link, so an empty cell is not a gap. Connect the source that holds it.', 'warn') : null),
     matrix(trace, levels)];
+}
+/* trace graph: one artifact and what traces to it, by kind, left to right */
+const GROUPS = [['Needs and system', ['user_need', 'system_req']], ['Requirements', ['software_req']], ['Design', ['component', 'software_unit', 'adr', 'soup']],
+  ['Code', ['code_file', 'code_change']], ['Verification', ['test_case', 'test_run', 'test_result']], ['Risk', ['hazard', 'risk_control']], ['Other', []]];
+const groupOf = type => { const i = GROUPS.findIndex(g => g[1].includes(type)); return i < 0 ? GROUPS.length - 1 : i; };
+const MAX_GRAPH = 120, NODE_W = 208, NODE_H = 70, COL_GAP = 76, ROW_GAP = 12, GRAPH_TOP = 30;
+let graphFocus = null, graphPick = null, graphScope = 'chain';
+const shortRev = r => /^[0-9a-f]{40}$/i.test(r || '') ? r.slice(0, 7) : r;
+function nodeLabel(n) {
+  if (n.type === 'code_file') return [n.title.split('/').pop(), n.title];
+  if (n.type === 'code_change') return [n.id.replace(/^(COMMIT|PR):[^@#]+/, m => m.startsWith('PR') ? 'PR ' : 'Commit '), n.title];
+  return [n.id, n.title];
+}
+function graphView(data) {
+  const nodes = new Map(data.nodes.map(n => [n.id, n]));
+  const byNode = new Map(data.nodes.map(n => [n.id, []]));
+  data.links.forEach(e => { byNode.get(e.src)?.push(e); if (e.dst !== e.src) byNode.get(e.dst)?.push(e); });
+  const isReq = n => n && /_req$/.test(n.type);
+  if (!nodes.has(graphFocus)) {
+    const coded = data.nodes.find(n => isReq(n) && byNode.get(n.id).some(e => nodes.get(e.src)?.type === 'code_file'));
+    graphFocus = (coded || data.nodes.find(isReq) || data.nodes[0]).id;
+  }
+  if (!nodes.has(graphPick)) graphPick = graphFocus;
+  const canvas = h('div', {class: 'graph', tabindex: '-1'});
+  const side = h('aside', {class: 'inspector', 'aria-label': 'Selected artifact'});
+  const status = h('p', {class: 'help', role: 'status'});
+  const find = h('input', {type: 'search', list: 'graph-ids', placeholder: 'Find an ID, file or title', 'aria-label': 'Find an artifact'});
+  const options = h('datalist', {id: 'graph-ids'}, data.nodes.slice(0, 3000).map(n => h('option', {value: n.id, label: n.title})));
+  find.addEventListener('change', () => {
+    const term = find.value.trim().toLowerCase();
+    const hit = nodes.get(find.value.trim()) || data.nodes.find(n => (n.id + ' ' + n.title).toLowerCase().includes(term));
+    if (hit) { graphFocus = graphPick = hit.id; find.value = ''; draw(); canvas.querySelector('[aria-pressed=true]')?.focus(); }
+    else status.textContent = 'Nothing matches "' + find.value + '".';
+  });
+  const scopes = h('div', {class: 'seg', role: 'group', 'aria-label': 'What to show'},
+    [['direct', 'Direct links'], ['chain', 'Trace chain']].map(([key, label]) => {
+      const b = h('button', {type: 'button', text: label, 'aria-pressed': String(graphScope === key)});
+      b.addEventListener('click', () => { graphScope = key; scopes.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(); });
+      return b;
+    }));
+  const pick = id => { graphPick = id; draw(); };
+  const refocus = id => { graphFocus = graphPick = id; draw(); };
+  function draw() {
+    const anchor = graphFocus;
+    let ids = new Set([anchor]);
+    byNode.get(anchor).forEach(e => { ids.add(e.src); ids.add(e.dst); });
+    if (graphScope === 'chain') (data.chains[anchor] || []).forEach(id => ids.add(id));
+    ids = [...ids].filter(id => nodes.has(id)).sort((a, b) => groupOf(nodes.get(a).type) - groupOf(nodes.get(b).type) || a.localeCompare(b));
+    const total = ids.length;
+    if (total > MAX_GRAPH) ids = [anchor, ...ids.filter(id => id !== anchor).slice(0, MAX_GRAPH - 1)];
+    const shown = new Set(ids);
+    if (!shown.has(graphPick)) graphPick = anchor;
+    const links = data.links.filter(e => shown.has(e.src) && shown.has(e.dst) && (graphScope === 'chain' || e.src === anchor || e.dst === anchor));
+    const columns = GROUPS.map(() => []);
+    ids.forEach(id => columns[groupOf(nodes.get(id).type)].push(nodes.get(id)));
+    const used = columns.map((c, g) => [g, c]).filter(([, c]) => c.length);
+    const tallest = Math.max(...used.map(([, c]) => c.length));
+    const pos = new Map();
+    used.forEach(([, col], x) => {
+      const offset = (tallest - col.length) * (NODE_H + ROW_GAP) / 2;
+      col.forEach((n, y) => pos.set(n.id, {x: x * (NODE_W + COL_GAP), y: GRAPH_TOP + offset + y * (NODE_H + ROW_GAP), col: x}));
+    });
+    const width = used.length * (NODE_W + COL_GAP) - COL_GAP + 48, height = GRAPH_TOP + tallest * (NODE_H + ROW_GAP);
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    const sv = (tag, attrs) => { const n = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); return n; };
+    svg.setAttribute('width', width); svg.setAttribute('height', height); svg.setAttribute('aria-hidden', 'true');
+    const marker = sv('marker', {id: 'graph-arrow', viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse'});
+    marker.append(sv('path', {d: 'M0 0L8 4L0 8z', class: 'arrow'}));
+    const defs = sv('defs', {}); defs.append(marker); svg.append(defs);
+    links.forEach(e => {
+      const a = pos.get(e.src), b = pos.get(e.dst), ay = a.y + NODE_H / 2, by = b.y + NODE_H / 2;
+      let d;
+      if (a.col === b.col) { const x = a.x + NODE_W, bend = x + 34; d = `M${x},${ay} C${bend},${ay} ${bend},${by} ${x},${by}`; }
+      else { const right = a.col < b.col, ax = right ? a.x + NODE_W : a.x, bx = right ? b.x : b.x + NODE_W, mid = (ax + bx) / 2; d = `M${ax},${ay} C${mid},${ay} ${mid},${by} ${bx},${by}`; }
+      const on = e.src === graphPick || e.dst === graphPick;
+      const path = sv('path', {d, class: 'edge' + (on ? ' on' : ''), 'marker-end': 'url(#graph-arrow)'});
+      const tip = sv('title', {}); tip.textContent = e.src + ' ' + e.type.replaceAll('_', ' ') + ' ' + e.dst; path.append(tip);
+      svg.append(path);
+    });
+    const scene = h('div', {class: 'scene', style: `width:${width}px;height:${height}px`}, svg,
+      used.map(([g], x) => h('span', {class: 'col-title', style: `left:${x * (NODE_W + COL_GAP)}px`, text: GROUPS[g][0]})),
+      ids.map(id => {
+        const n = nodes.get(id), p = pos.get(id), [label, sub] = nodeLabel(n);
+        const gap = n.rules.length ? ' · gap ' + n.rules.join(', ') : '';
+        return h('button', {type: 'button', class: 'gnode' + (id === anchor ? ' anchor' : ''), 'data-type': n.type, 'aria-pressed': String(id === graphPick),
+          style: `left:${p.x}px;top:${p.y}px`, 'aria-label': (TYPES[n.type] || n.type) + ' ' + n.id + ': ' + n.title + gap, onclick: () => pick(id), ondblclick: () => refocus(id)},
+          h('span', {class: 'gid', text: label}), h('span', {class: 'gtitle', text: sub}),
+          n.rules.length ? h('span', {class: 'gflag', title: 'Gap: ' + n.rules.join(', ')}) : null);
+      }));
+    canvas.replaceChildren(scene);
+    status.textContent = plural(shown.size, 'artifact') + ' and ' + plural(links.length, 'link') + ' around ' + anchor + (total > shown.size ? ' · the first ' + MAX_GRAPH + ' of ' + total + ' are shown; choose Direct links or find a narrower artifact' : '') + '. Select a card to inspect it; double-click to trace from it.';
+    inspect(nodes.get(graphPick));
+    requestAnimationFrame(() => { const p = pos.get(anchor); if (p && canvas.scrollWidth > canvas.clientWidth) canvas.scrollLeft = Math.max(0, p.x - canvas.clientWidth / 2 + NODE_W / 2); });
+  }
+  function inspect(n) {
+    const code = n.type === 'code_file' || n.type === 'code_change';
+    const peers = (byNode.get(n.id) || []).slice().sort((a, b) => a.type.localeCompare(b.type));
+    side.replaceChildren(...[
+      h('h3', {class: 'mono', text: n.id}), h('p', {text: n.title}),
+      n.rules.length ? h('p', {}, h('span', {class: 'badge needs', text: 'Gap ' + n.rules.join(', ')})) : null,
+      h('dl', {class: 'kv'},
+        h('dt', {text: 'Kind'}), h('dd', {text: TYPES[n.type] || n.type}),
+        h('dt', {text: 'Source'}), h('dd', {}, web(n.source.url) ? h('a', {href: n.source.url, target: '_blank', rel: 'noopener', text: code ? 'Open in GitHub' : 'Open source'}) : n.source.system),
+        h('dt', {text: 'Revision'}), h('dd', {class: 'mono', text: shortRev(n.source.revision)})),
+      n.body_excerpt ? h('pre', {class: code ? 'code' : '', text: n.body_excerpt}) : null,
+      h('h4', {text: plural(peers.length, 'link')}),
+      peers.length ? h('ul', {class: 'peers'}, peers.map(e => {
+        const out = e.src === n.id, peer = out ? e.dst : e.src;
+        return h('li', {}, h('span', {class: 'muted', text: (out ? e.type.replaceAll('_', ' ') + ' →' : '← ' + e.type.replaceAll('_', ' ')) + ' '}),
+          h('button', {class: 'btn quiet', type: 'button', text: peer, onclick: () => pick(peer)}), e.evidence ? h('small', {text: e.evidence}) : null);
+      })) : h('p', {class: 'muted', text: 'No confirmed links.'}),
+      n.id !== graphFocus ? h('div', {class: 'actions'}, btn('Trace from here', () => refocus(n.id))) : null].filter(Boolean));
+  }
+  draw();
+  return [h('div', {class: 'toolbar'}, find, options, scopes, status), h('div', {class: 'graph-wrap'}, canvas, side)];
 }
 function matrix(trace, levels) {
   const columns = levels || ['architecture', 'design', 'code', 'verification', 'risk'];
@@ -1073,19 +1189,89 @@ const SLOT = {
   repositories: {title: 'Repository token', meta: 'code knowledge base', placeholder: 'github_pat_… or ghp_…',
     help: 'Read-only access to the repositories this project uses: Contents and Metadata (fine-grained), or the repo scope (classic).'}};
 const TOKEN_TYPE = {fine_grained: 'Fine-grained', classic: 'Classic', oauth: 'OAuth', app_user: 'GitHub App', unknown: 'Unknown type'};
-const ACTIVITY = {saved: 'saved', tested: 'tested', checked_copilot: 'checked with Copilot', removed: 'removed'};
+const ACTIVITY = {saved: 'saved', tested: 'tested', checked_copilot: 'checked with Copilot', removed: 'removed', fetched: 'read a repository', sso: 'needed SSO authorization'};
 let replacing = null;
 async function githubPage() {
-  const data = await api(base() + '/settings');
+  const [data, {repos}] = await Promise.all([api(base() + '/settings'), api(base() + '/github/repos')]);
   const shown = flash ? note(flash.text, flash.tone) : null;
   flash = null;
   const rows = Object.fromEntries(data.github.map(r => [r.slot, r]));
   return [head('GitHub', 'Two tokens with two jobs. GitHub is only ever read: nothing is written to your repositories.'), shown,
     data.encryption_configured ? null : note('Saving a token needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
     h('div', {class: 'cols even'}, h('div', {}, tokenCard('copilot', rows)), h('div', {}, tokenCard('repositories', rows))),
+    repoSection(repos, rows),
     section('Token activity', 'never the token itself', data.github_audit.length ? h('ul', {class: 'rows'}, data.github_audit.map(e => h('li', {},
       h('span', {text: SLOT[e.slot].title + ' ' + (ACTIVITY[e.action] || e.action) + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)}))))
       : h('p', {class: 'muted', text: 'No activity yet.'}))];
+}
+/* repositories: the knowledge base */
+const SKIP = {skip_dir: 'in vendored or build folders', not_included: 'outside the chosen folders', not_source: 'not source code or docs',
+  too_large: 'too large', binary: 'binary', max_files: 'past the file cap'};
+const repoPath = repo => repo.split('/').map(encodeURIComponent).join('/');
+function repoSection(repos, rows) {
+  const status = h('p', {class: 'note'});
+  const ready = Boolean(rows.repositories);
+  const name = h('input', {id: 'repo-name', placeholder: 'owner/name', autocomplete: 'off', spellcheck: 'false', required: true});
+  const branch = h('input', {id: 'repo-branch', placeholder: 'Default branch', autocomplete: 'off', spellcheck: 'false'});
+  const paths = h('input', {id: 'repo-paths', placeholder: 'src, docs', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'repo-paths-help'});
+  const add = h('button', {class: 'btn primary', type: 'submit', text: 'Add repository', disabled: !ready});
+  const form = h('form', {class: 'repo-form', onsubmit: event => {
+    event.preventDefault();
+    act(add, async () => {
+      await api(base() + '/github/repos', send('POST', {repo: name.value, branch: branch.value, paths: paths.value.split(',').map(p => p.trim()).filter(Boolean)}));
+      flash = {text: 'Repository added. Select Read now to bring its code into the evidence.', tone: 'ok'};
+      render(false);
+    }, error => { say(status, error.message, 'error'); name.focus(); });
+  }},
+  h('div', {class: 'field'}, h('label', {for: 'repo-name', text: 'Repository'}), name),
+  h('div', {class: 'field'}, h('label', {for: 'repo-branch', text: 'Branch'}), branch),
+  h('div', {class: 'field'}, h('label', {for: 'repo-paths', text: 'Only these folders'}), paths, h('small', {id: 'repo-paths-help', text: 'Optional, comma-separated.'})),
+  add);
+  return section('Repositories', 'read at one pinned commit',
+    h('p', {class: 'lead', text: 'Code, docs, commits and merged pull requests become cited evidence. Code links to a requirement only where a person wrote its ID: a comment such as "Implements: SRS-012", AB#<work item> in a commit or merged pull request, or a GitHub link on the Azure DevOps item.'}),
+    ready ? null : note('Save the repository token above first.', 'warn'),
+    repos.length ? h('ul', {class: 'repos'}, repos.map(r => repoRow(r, status))) : null,
+    form, status);
+}
+function repoRow(r, status) {
+  const rep = r.report, read = r.fetched;
+  const label = read ? 'Read again' : 'Read now';
+  const fetch = h('button', {class: 'btn' + (read ? '' : ' primary'), type: 'button', text: label});
+  fetch.addEventListener('click', () => act(fetch, async () => {
+    fetch.textContent = 'Reading…';
+    say(status, 'Reading ' + r.repo + ' from GitHub. Large repositories take a minute.');
+    const done = await api(base() + '/github/repos/' + repoPath(r.repo) + '/fetch', send('POST'));
+    flash = {text: done.repo + ': ' + plural(done.report.files_read, 'file') + ' read, ' + plural(done.links, 'link') + ' to requirements.', tone: 'ok'};
+    render(false);
+  }, error => {
+    fetch.textContent = label;
+    say(status, error.message, 'error');
+    if (web(error.url)) status.append(' ', h('a', {href: error.url, target: '_blank', rel: 'noopener', text: 'Authorize in GitHub'}));
+  }));
+  const remove = btn('Remove', event => act(event.currentTarget, async () => {
+    if (!window.confirm('Remove ' + r.repo + ' and its evidence from this project? Nothing changes in GitHub.')) return;
+    await api(base() + '/github/repos/' + repoPath(r.repo), {method: 'DELETE'});
+    flash = {text: r.repo + ' removed from this project.', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')), 'quiet');
+  const skipped = rep ? Object.entries(rep.skipped || {}).map(([k, n]) => n.toLocaleString() + ' ' + (SKIP[k] || k)).join(', ') : '';
+  const where = [r.branch ? 'branch ' + r.branch : 'default branch', r.paths.length ? r.paths.join(', ') : 'whole repository'].join(' · ');
+  return h('li', {class: 'repo'},
+    h('div', {class: 'repo-head'},
+      h('div', {}, h('b', {class: 'mono', text: r.repo}),
+        h('small', {text: read ? read.branch + ' at ' + r.sha.slice(0, 7) + ' · read ' + when(read.at) + ' · ' + where : 'Not read yet · ' + where})),
+      h('div', {class: 'actions'}, fetch, remove)),
+    rep ? h('dl', {class: 'kv'},
+      h('dt', {text: 'Read'}), h('dd', {text: plural(rep.code_files, 'source file') + ', ' + plural(rep.docs, 'doc section') + ', ' + plural(rep.commits, 'commit') + ' since ' + rep.since + ', ' + plural(rep.pulls, 'pull request')}),
+      h('dt', {text: 'Linked'}), h('dd', {}, h('b', {text: plural(r.links, 'link')}), ' to requirements, from ' + plural(r.linked_files, 'file') + ' · ' + plural(rep.code_changes, 'commit or PR', 'commits or PRs') + ' name an ID'),
+      skipped ? [h('dt', {text: 'Skipped'}), h('dd', {text: skipped})] : null,
+      rep.redactions ? [h('dt', {text: 'Secrets removed'}), h('dd', {text: rep.redactions.toLocaleString() + ' before storing'})] : null,
+      rep.rate_remaining !== null && rep.rate_remaining !== undefined ? [h('dt', {text: 'GitHub rate limit'}), h('dd', {text: rep.rate_remaining.toLocaleString() + ' requests left this hour'})] : null) : null,
+    rep ? rep.caps.map(c => note(c, 'warn')) : null,
+    r.unknown_total ? h('details', {}, h('summary', {text: plural(r.unknown_total, 'ID') + ' in code or history name no requirement in this project'}),
+      h('ul', {class: 'rows'}, r.unknown.map(u => h('li', {}, h('span', {class: 'id', text: u.token}), h('small', {class: 'muted', text: u.where}))))) : null,
+    r.not_merged?.length ? h('details', {}, h('summary', {text: plural(r.not_merged.length, 'pull request reference') + ' not merged yet: linked once merged'}),
+      h('ul', {class: 'rows'}, r.not_merged.map(n => h('li', {}, h('span', {}, web(n.url) ? h('a', {href: n.url, target: '_blank', rel: 'noopener', text: 'PR #' + n.pr}) : 'PR #' + n.pr, ' names ', h('span', {class: 'id', text: n.requirement})), h('small', {class: 'muted', text: n.state}))))) : null);
 }
 function checkRow(state, title, ...detail) {
   const word = {ok: 'passed', no: 'failed', na: 'not checked yet'}[state];
@@ -1110,7 +1296,10 @@ function tokenCard(slot, rows) {
   copy?.addEventListener('click', () => navigator.clipboard?.writeText(cp.fingerprint).then(() => say(status, 'Fingerprint copied.', 'ok'), () => say(status, cp.fingerprint)));
   const checks = [
     c.ok ? checkRow('ok', 'Token works', 'Signed in to GitHub as @' + c.login + ' · ' + when(c.at)) : checkRow('na', 'Token works', 'Select Test to check it.'),
-    checkRow('na', 'SSO', 'Checked when a repository is first read.')];  // GET /user cannot show SSO
+    // GET /user cannot show SSO: a repository read can, and records it on the repository token.
+    c.sso === 'ok' ? checkRow('ok', 'SSO', 'A repository read with this token worked.')
+      : c.sso === 'required' ? checkRow('no', 'SSO', 'The organization requires SSO for this token. Authorize it in GitHub, then read again.')
+      : checkRow('na', 'SSO', 'Checked when a repository is first read.')];
   if (slot === 'copilot') checks.push(
     cp ? checkRow('ok', 'GitHub Copilot', 'Copilot accepted this token · ' + when(cp.at)) : checkRow('na', 'GitHub Copilot', 'Select Check Copilot.'),
     !cp ? checkRow('na', 'Cleared for company data', 'Checked with Check Copilot.')

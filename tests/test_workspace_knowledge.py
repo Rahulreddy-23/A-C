@@ -204,6 +204,12 @@ def test_repo_routes_never_return_tokens(server) -> None:
         assert listed["repos"][0]["sha"] == SHA
         graph = client.get(api + "/traceability/graph")
         assert graph.status_code == 200
+        shown = graph.json()
+        assert any(n["type"] == "code_file" for n in shown["nodes"]) and set(shown) == {
+            "nodes",
+            "links",
+            "chains",
+        }
         assert client.delete(f"{api}/github/repos/{REPO}").status_code == 200
         assert client.get(api + "/github/repos").json()["repos"] == []
     assert "KNOWLEDGE0000" not in added.text + fetched.text + json.dumps(listed) + graph.text

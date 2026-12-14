@@ -20,10 +20,48 @@ MAX_ITEMS = 5000
 
 
 class WorkspaceError(Exception):
-    def __init__(self, status: int, message: str, action: str | None = None) -> None:
+    def __init__(
+        self, status: int, message: str, action: str | None = None, url: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.action = action
+        self.url = url  # where the action happens, e.g. GitHub's SSO authorization page
+
+
+class GitHubTokenInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slot: Literal["copilot", "repositories"]
+    token: SecretStr | None = None
+    api_url: str = Field(default="https://api.github.com", max_length=250)
+    expiry: datetime | None = None
+    same_as_copilot: bool = False
+
+    def validated(self) -> dict:
+        token = self.token.get_secret_value().strip() if self.token else ""
+        if self.same_as_copilot and self.slot != "repositories":
+            raise WorkspaceError(400, "Only the repositories token can reuse the Copilot token.")
+        if not token and not self.same_as_copilot:
+            raise WorkspaceError(400, "Paste a token.")
+        if token and not re.fullmatch(r"[A-Za-z0-9_]{4,255}", token):
+            raise WorkspaceError(400, "Paste a GitHub token: letters, digits and underscores.")
+        url = self.api_url.strip().rstrip("/")
+        parts = urlsplit(url)
+        local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
+        if not (parts.scheme == "https" or local) or not parts.hostname or parts.query:
+            raise WorkspaceError(
+                400, "Use the HTTPS GitHub API address, like https://api.github.com."
+            )
+        if self.expiry is not None and self.expiry.tzinfo is None:
+            raise WorkspaceError(400, "Set a timezone-aware expiry.")
+        return {
+            "slot": self.slot,
+            "token": token or None,
+            "api_url": url,
+            "expiry": self.expiry.astimezone(UTC).isoformat() if self.expiry else None,
+            "same_as_copilot": self.same_as_copilot,
+        }
 
 
 class ConnectionInput(BaseModel):

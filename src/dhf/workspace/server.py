@@ -26,7 +26,13 @@ from dhf.trace import results_summary
 from dhf.workspace import Workspace, github
 from dhf.workspace.insights import dashboard, review_items
 from dhf.workspace.page import assemble_page
-from dhf.workspace.sources import ConnectionInput, ProjectInput, WorkspaceError, now
+from dhf.workspace.sources import (
+    ConnectionInput,
+    GitHubTokenInput,
+    ProjectInput,
+    WorkspaceError,
+    now,
+)
 from dhf.workspace.uploads import ALLOWED_TYPES, MAX_FILE_BYTES
 
 USED_LINK = (
@@ -210,7 +216,8 @@ def make_workspace_server(
             try:
                 self.route()
             except WorkspaceError as error:
-                self.json(error.status, {"error": str(error), "action": error.action})
+                body = {"error": str(error), "action": error.action}
+                self.json(error.status, {**body, "url": error.url} if error.url else body)
             except ValidationError as error:
                 field = next((str(e["loc"][0]) for e in error.errors() if e.get("loc")), "")
                 named = f"Check the {field.replace('_', ' ')} field." if field else ""
@@ -403,6 +410,8 @@ def make_workspace_server(
                         "encryption_configured": bool(setting("APP_ENCRYPTION_KEY")),
                         "connections": [workspace.public_connection(row) for row in rows],
                         "audit": workspace.state(actor, "sad")["audit"],
+                        "github": workspace.github_public(actor),
+                        "github_audit": workspace.github_activity(actor),
                     },
                 )
             if self.command == "GET" and path == "/rtm.csv":
@@ -458,6 +467,19 @@ def make_workspace_server(
                         201 if action == "fetch" else 200,
                         workspace.fetch_or_test(actor, cid, doc, fetch=action == "fetch"),
                     )
+            github = re.fullmatch(r"/github/(copilot|repositories)(?:/(test|check))?", path)
+            if github:
+                slot, step = github.groups()
+                if step is None and self.command == "POST":
+                    change = GitHubTokenInput.model_validate({**self.json_body(), "slot": slot})
+                    return self.json(200, workspace.save_github(actor, change))
+                if step is None and self.command == "DELETE":
+                    workspace.remove_github(actor, slot)
+                    return self.json(200, {"removed": slot})
+                if step == "test" and self.command == "POST":
+                    return self.json(200, workspace.test_github(actor, slot))
+                if step == "check" and slot == "copilot" and self.command == "POST":
+                    return self.json(200, workspace.check_copilot(actor))
             document = re.fullmatch(r"/documents/([a-z]+)/(\w+)(?:/([\w.-]+))?", path)
             if document:
                 return self.document_route(pid, workspace, actor, *document.groups())

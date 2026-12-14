@@ -103,6 +103,9 @@ CREATE TABLE IF NOT EXISTS github_connections (
     saved_at TEXT NOT NULL, expiry TEXT, checked TEXT NOT NULL DEFAULT '{}',
     same_as_copilot INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, slot)
 );
+CREATE TABLE IF NOT EXISTS project_settings (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id), ai_provider TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS github_audit (
     id INTEGER PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
     slot TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL
@@ -433,6 +436,28 @@ class Workspace:
             "at": now(),
         }
         return self.record_github_check(actor, "copilot", {"copilot": result}, "checked_copilot")
+
+    def ai_provider(self) -> str | None:
+        """This project's choice; None means the DHF_PROVIDER default applies."""
+        with self.database() as db:
+            row = db.execute(
+                "SELECT ai_provider FROM project_settings WHERE project_id=?", (self.project_id,)
+            ).fetchone()
+        return row["ai_provider"] if row else None
+
+    def set_ai_provider(self, actor: str, provider: str, signed_in: bool = False) -> None:
+        self.require_member(actor)
+        if provider not in ("mock", "copilot"):
+            raise WorkspaceError(400, "Choose Offline rules or GitHub Copilot.")
+        identity = signed_in or self.github_token("copilot") or setting("COPILOT_GITHUB_TOKEN")
+        if provider == "copilot" and not identity:
+            raise WorkspaceError(422, "Save a Copilot token first.", "Open GitHub")
+        with self.database() as db:
+            db.execute(
+                """INSERT INTO project_settings(project_id, ai_provider) VALUES (?,?)
+                   ON CONFLICT(project_id) DO UPDATE SET ai_provider=excluded.ai_provider""",
+                (self.project_id, provider),
+            )
 
     def remove_github(self, actor: str, slot: str) -> None:
         self.require_member(actor)

@@ -151,11 +151,13 @@ def make_workspace_server(
         workspace.document(doc)
         if not drafting.acquire(blocking=False):
             raise WorkspaceError(409, "Another draft is being prepared. Try again when it ends.")
-        provider = setting("DHF_PROVIDER", "mock")
+        provider = workspace.ai_provider() or setting("DHF_PROVIDER", "mock")
         job = {"state": "running", "provider": provider, "started_at": now()}
         with lock:
             jobs[(pid, doc)] = job
-            token = tokens.get(actor)
+            signed_in = tokens.get(actor)
+        # The person's GitHub sign-in, else the project's visible Copilot token, else .env.
+        token = signed_in or workspace.github_token("copilot")
 
         def work() -> None:
             try:
@@ -183,15 +185,32 @@ def make_workspace_server(
         with lock:
             return dict(job)
 
-    def ai_settings() -> dict:
-        provider = setting("DHF_PROVIDER", "mock")
+    def ai_settings(workspace: Workspace, actor: str) -> dict:
+        chosen = workspace.ai_provider()
+        provider = chosen or setting("DHF_PROVIDER", "mock")
         llm = LLM(provider)
         try:
             budget = llm.budget_status()
         except ValueError:
             budget = {}
+        with lock:
+            signed_in = tokens.get(actor)
+        project = next((r for r in workspace.github_public(actor) if r["slot"] == "copilot"), None)
+        environment = setting("COPILOT_GITHUB_TOKEN")
+        if signed_in:  # with GitHub sign-in on, the actor is the GitHub login
+            identity = {"kind": "github_sign_in", "mask": "…" + signed_in[-4:], "login": actor}
+        elif project and project["mask"]:
+            login = project["checked"].get("login")
+            identity = {"kind": "project_token", "mask": project["mask"], "login": login}
+        elif environment:
+            identity = {"kind": "environment", "mask": "…" + environment[-4:], "login": None}
+        else:
+            identity = {"kind": "none", "mask": None, "login": None}
         return {
             "provider": provider,
+            "source": "project" if chosen else "environment",
+            "choices": ["mock", "copilot"],
+            "identity": identity,
             "model": llm.model,
             "real_data_approval": llm.real_data_approval,
             "budget": budget,
@@ -385,7 +404,7 @@ def make_workspace_server(
                 graph = workspace.project_graph(actor)
                 provenance = {
                     **workspace.provenance(),
-                    "provider": setting("DHF_PROVIDER", "mock"),
+                    "provider": workspace.ai_provider() or setting("DHF_PROVIDER", "mock"),
                     "artifacts": len(graph["artifacts"]),
                     "synthetic": bool(graph["artifacts"])
                     and all(a["attributes"].get("synthetic") for a in graph["artifacts"]),
@@ -406,7 +425,7 @@ def make_workspace_server(
                 return self.json(
                     200,
                     {
-                        "ai": ai_settings(),
+                        "ai": ai_settings(workspace, actor),
                         "encryption_configured": bool(setting("APP_ENCRYPTION_KEY")),
                         "connections": [workspace.public_connection(row) for row in rows],
                         "audit": workspace.state(actor, "sad")["audit"],
@@ -467,6 +486,12 @@ def make_workspace_server(
                         201 if action == "fetch" else 200,
                         workspace.fetch_or_test(actor, cid, doc, fetch=action == "fetch"),
                     )
+            if path == "/ai" and self.command == "POST":
+                provider = self.json_body().get("provider")
+                with lock:
+                    signed_in = bool(tokens.get(actor))
+                workspace.set_ai_provider(actor, str(provider), signed_in)
+                return self.json(200, ai_settings(workspace, actor))
             github = re.fullmatch(r"/github/(copilot|repositories)(?:/(test|check))?", path)
             if github:
                 slot, step = github.groups()

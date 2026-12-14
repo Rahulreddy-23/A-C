@@ -1,6 +1,7 @@
 """GitHub token slots: encrypted at rest, masked in every response, read-only on the wire."""
 
 import json
+import threading
 
 import httpx
 import pytest
@@ -211,3 +212,36 @@ def test_github_routes_never_return_the_token(server) -> None:
         assert client.delete(API + "/github/copilot").status_code == 200
         assert client.get(API + "/settings").json()["github"] == []
     assert "ABCDEFGH" not in saved.text + tested.text + json.dumps(settings)
+
+
+def test_ai_provider_switch_and_token_precedence(server, monkeypatch) -> None:
+    base, links, _ = server
+    seen = []
+
+    def fake_draft(self, actor, doc, provider, fresh=False, github_token=None) -> dict:
+        seen.append((provider, github_token))
+        return {"updated": True, "version": 1, "stale": [], "redrafted": False}
+
+    monkeypatch.setattr(Workspace, "draft", fake_draft)
+    with client_for(base) as client:
+        login(client, links["owner"])
+        ai = client.get(API + "/settings").json()["ai"]
+        assert ai["provider"] == "mock" and ai["source"] == "environment"
+        assert ai["identity"] == {"kind": "none", "mask": None, "login": None}
+        refused = client.post(API + "/ai", json={"provider": "copilot"})
+        assert refused.status_code == 422 and refused.json()["action"] == "Open GitHub"
+        assert client.post(API + "/ai", json={"provider": "openai"}).status_code == 400
+        assert client.post(API + "/github/copilot", json={"token": TOKEN}).status_code == 200
+        assert client.post(API + "/ai", json={"provider": "copilot"}).status_code == 200
+        ai = client.get(API + "/settings").json()["ai"]
+        assert ai["provider"] == "copilot" and ai["source"] == "project"
+        assert ai["choices"] == ["mock", "copilot"]
+        assert ai["identity"] == {"kind": "project_token", "mask": "…1234", "login": None}
+        assert client.get(API).json()["provenance"]["provider"] == "copilot"
+        assert client.post(f"{API}/documents/sad/draft", json={}).status_code == 202
+        for _ in range(100):
+            if seen:
+                break
+            threading.Event().wait(0.02)
+    assert seen == [("copilot", TOKEN)]
+    assert "ABCDEFGH" not in json.dumps(ai)

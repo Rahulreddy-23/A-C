@@ -10,7 +10,7 @@ sections:
   title: Purpose, scope and definitions
   mode: ai
   query: design_scope
-  prompt: design.scope@1
+  prompt: design.scope@2
   allowed_kinds:
   - sourced
   - inferred
@@ -22,7 +22,7 @@ sections:
   title: System context and external interfaces
   mode: ai
   query: system_context
-  prompt: design.context@1
+  prompt: design.context@2
   allowed_kinds:
   - sourced
   - inferred
@@ -54,7 +54,7 @@ sections:
     code: true
     max_chunks: 8
   query: runtime_view
-  prompt: design.architecture@2
+  prompt: design.architecture@3
   allowed_kinds:
   - sourced
   - inferred
@@ -80,7 +80,7 @@ sections:
     code: true
     max_chunks: 8
   query: component_design
-  prompt: design.component@2
+  prompt: design.component@3
   allowed_kinds:
   - sourced
   - inferred
@@ -115,7 +115,7 @@ sections:
   title: Interface context
   mode: ai
   query: system_context
-  prompt: design.context@1
+  prompt: design.context@2
   allowed_kinds:
   - sourced
   - inferred
@@ -138,7 +138,7 @@ sections:
   title: SOUP purpose and constraints
   mode: ai
   query: soup_purpose
-  prompt: design.soup@1
+  prompt: design.soup@2
   allowed_kinds:
   - sourced
   - inferred
@@ -153,7 +153,7 @@ sections:
     code: true
     max_chunks: 8
   query: runtime_view
-  prompt: design.runtime@2
+  prompt: design.runtime@3
   allowed_kinds:
   - sourced
   - inferred

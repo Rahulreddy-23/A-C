@@ -22,6 +22,22 @@ class Claims(BaseModel):
     claims: list[Claim]
 
 
+class Question(BaseModel):
+    """What the model asks instead of guessing; the validator keeps at most three."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1)
+    about: list[str]
+    why: str
+    options: list[str] = Field(default_factory=list)
+
+
+class ClaimsV2(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    claims: list[Claim]
+    questions: list[Question] = Field(default_factory=list)
+
+
 class SupportVerdict(BaseModel):
     model_config = ConfigDict(extra="forbid")
     claim_key: str
@@ -35,7 +51,7 @@ class SupportChecks(BaseModel):
 
 
 def output_model(schema_id: str) -> type[BaseModel]:
-    return {"claims.v1": Claims, "support.v1": SupportChecks}[schema_id]
+    return {"claims.v1": Claims, "claims.v2": ClaimsV2, "support.v1": SupportChecks}[schema_id]
 
 
 def strict_claims_schema() -> dict:

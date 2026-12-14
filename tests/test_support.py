@@ -64,7 +64,7 @@ def test_collaborators_have_compact_provider_context_and_unit_numbers():
     assert len(validate_claims(output, source, ["sourced"])["claims"]) == 1
     source["facts"]["source_numbers"] = ["3", "64"]
     assert not validate_claims(output, source, ["sourced"])["claims"]
-    assert "do not return sourced or inferred kinds" in load_prompt("sstr.conclusion@3")["body"]
+    assert "do not return sourced or inferred kinds" in load_prompt("sstr.conclusion@4")["body"]
 
 
 def test_support_schema_and_default_cache_budget_contract(tmp_path):

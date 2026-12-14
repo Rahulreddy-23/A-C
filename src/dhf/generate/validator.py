@@ -1,14 +1,23 @@
 """Pure claim-validation step: typed JSON in, typed/cited claims and audit events out."""
 
-from dhf.models import Claims
+from dhf.models import Claims, Question
 from dhf.models.values import ID_PATTERN, fact_numbers, numbers
 
 
 def validate_claims(
     output: dict, pack: dict, allowed_kinds: list[str], max_claims: int | None = None
 ) -> dict:
-    claims = Claims.model_validate(output).model_dump(mode="json")["claims"]
+    claims = Claims.model_validate({"claims": output["claims"]}).model_dump(mode="json")["claims"]
     ids = {a["id"] for a in pack["evidence"]}
+    # A question may only point at evidence the model was given, like a claim's citations.
+    asked = [
+        Question.model_validate(q).model_dump(mode="json") for q in output.get("questions", [])
+    ]
+    questions = [
+        q
+        for q in asked
+        if not (set(q["about"]) | {i.rstrip(".") for i in ID_PATTERN.findall(q["text"])}) - ids
+    ][:3]
     permitted_numbers = fact_numbers(pack["facts"])
     accepted = []
     events = {"rejected": [], "downgraded": [], "coerced": [], "normalized": []}
@@ -72,4 +81,6 @@ def validate_claims(
     return {
         "claims": Claims.model_validate({"claims": accepted}).model_dump(mode="json")["claims"],
         "validation": events,
+        "questions": questions,
+        "dropped_questions": len(asked) - len(questions),
     }

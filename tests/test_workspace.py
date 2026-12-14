@@ -392,7 +392,7 @@ def test_multiple_sdds_are_redacted_before_evidence_and_ai(server, tmp_path: Pat
     section = {
         "mode": "ai",
         "query": "runtime_view",
-        "prompt": "design.conventions@2",
+        "prompt": "design.conventions@3",
         "allowed_kinds": ["sourced"],
         "synthesis": True,
     }

@@ -92,7 +92,7 @@ def test_unavailable_section_becomes_manual_placeholder_without_retries(
     class RefusingAdapter:
         refused_calls = 0
 
-        def complete(self, model, prompt, pack, limit):
+        def complete(self, model, prompt, pack, limit, schema=None):
             if "open_count" in pack["facts"]:
                 self.refused_calls += 1
                 raise DraftingUnavailable(reason, "anthropic", category="safety_classifier")

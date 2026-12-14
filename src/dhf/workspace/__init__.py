@@ -701,9 +701,9 @@ class Workspace:
         def flush() -> None:
             if base and len(run) > 6:
                 hidden = run[3:-3]
-                skip = {"change": "skip", "type": "skip", "skipped": len(hidden), "hidden": hidden}
-                items.extend([*run[:3], {"text": None, "rows": None, "previous_rows": None, **skip}])
-                items.extend(run[-3:])
+                skip = {"change": "skip", "type": "skip", "text": None, "rows": None}
+                skip |= {"previous_rows": None, "skipped": len(hidden), "hidden": hidden}
+                items.extend([*run[:3], skip, *run[-3:]])
             else:
                 items.extend(run)
             run.clear()

@@ -412,7 +412,8 @@ def test_redline_preview_shows_tracked_paragraphs(tmp_path, monkeypatch) -> None
         assert run <= 6
     (table,) = [i for i in after["items"] if i["previous_rows"]]  # the release cell changed
     assert table["change"] == "equal" and table["type"] == "table"
-    assert any(r[0] == "2.0" for r in table["previous_rows"]) and any(r[0] == "2.1" for r in table["rows"])
+    assert any(r[0] == "2.0" for r in table["previous_rows"])
+    assert any(r[0] == "2.1" for r in table["rows"])
     with pytest.raises(WorkspaceError):
         workspace.redline("stranger", "sstr")
 

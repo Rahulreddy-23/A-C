@@ -18,6 +18,7 @@ rules:
   direction: in
   peer_types:
   - code_change
+  - code_file
   action: Link an implementing change or record a justified implementation gap.
 - id: G03
   title: Orphan code or PR

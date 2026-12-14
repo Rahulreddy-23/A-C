@@ -1,0 +1,52 @@
+# How GitHub repositories become evidence (ADR-053). Data, not code: review and port as is.
+# Only explicit references link code to requirements; an ID must exist in the project's
+# requirements to count. Every cap that cuts a read is reported.
+
+skip_dirs: [.git, .github, node_modules, vendor, third_party, dist, build, out, target, bin, obj,
+            __pycache__, .venv, venv, .tox, .mypy_cache, .pytest_cache, coverage, .idea, .vscode]
+max_file_bytes: 200000       # larger files are skipped and reported
+max_tarball_bytes: 60000000  # larger repositories are refused before unpacking
+max_files: 5000              # source and doc files read per repository
+max_commits: 300             # newest first, on the pinned branch
+commits_since_days: 365
+max_pulls: 200               # newest first, open and closed
+
+# Source files become code_file evidence. Comments are read for requirement IDs; strings never.
+languages:
+  .py: {name: Python}                     # read with Python's tokenizer and AST
+  .js: {name: JavaScript, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'", "`"]}
+  .jsx: {name: JavaScript, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'", "`"]}
+  .ts: {name: TypeScript, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'", "`"]}
+  .tsx: {name: TypeScript, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'", "`"]}
+  .java: {name: Java, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .kt: {name: Kotlin, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .cs: {name: "C#", line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .c: {name: C, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .h: {name: C, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .cpp: {name: C++, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .hpp: {name: C++, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .cc: {name: C++, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"]}
+  .go: {name: Go, line: ["//"], block: [["/*", "*/"]], strings: ['"', "'", "`"]}
+  .rs: {name: Rust, line: ["//"], block: [["/*", "*/"]], strings: ['"']}
+  .swift: {name: Swift, line: ["//"], block: [["/*", "*/"]], strings: ['"']}
+  .sh: {name: Shell, line: ["#"], block: [], strings: ['"', "'"]}
+  .ps1: {name: PowerShell, line: ["#"], block: [["<#", "#>"]], strings: ['"', "'"]}
+  .sql: {name: SQL, line: ["--"], block: [["/*", "*/"]], strings: ["'"]}
+
+# Symbols for languages without an AST here: names only, marked symbols_source: heuristic.
+symbol_patterns:
+  - '^\s*(?:export\s+)?(?:public\s+|private\s+|protected\s+|static\s+|async\s+)*(?:function|class|interface|struct|enum|fn|func|def)\s+([A-Za-z_][A-Za-z0-9_]*)'
+
+# A comment links code only when a keyword introduces the IDs ("Implements: SRS-012, AB#41").
+comment_keyword: '(?i)\b(?:implements|satisfies|requirements?|reqs?|traces?)\s*:\s*(?P<ids>.+)'
+# IDs accepted after the keyword. AB#<n> is the Azure Boards work-item number.
+id_patterns: ['AB#\d+', 'UN-\d+', 'SYS-\d+', 'SRS-\d+', 'PREQ-\d+', 'SWR-\d+']
+
+# Commits, pull request titles and bodies, and branch names: the Azure Boards convention only.
+# A reference inside a URL is ignored.
+ab_pattern: '(?<![\w/#=?&.-])AB#(\d+)\b'
+
+# Markdown docs become document_section evidence, one per heading (adr when under these folders).
+doc_globs: ["README*.md", "docs/**/*.md", "doc/**/*.md", "**/adr/**/*.md", "**/decisions/**/*.md"]
+adr_dirs: [adr, decisions]
+chunk_lines: 60

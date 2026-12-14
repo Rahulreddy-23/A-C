@@ -277,7 +277,7 @@ select{cursor:pointer}
 .node:hover{background:var(--surface);border-color:var(--muted);box-shadow:inset 3px 0 0 var(--type),var(--shadow-md)}
 .node.selected{border:1px solid var(--accent);box-shadow:inset 3px 0 0 var(--type),0 0 0 3px var(--accent-fill),var(--shadow-md)}
 .node[data-type="software_req"]{--type:var(--t-req)}
-.node[data-type="component"],.node[data-type="software_unit"],.node[data-type="code_change"],.node[data-type="soup"],.node[data-type="adr"]{--type:var(--t-design)}
+.node[data-type="component"],.node[data-type="software_unit"],.node[data-type="code_change"],.node[data-type="code_file"],.node[data-type="soup"],.node[data-type="adr"]{--type:var(--t-design)}
 .node[data-type="test_case"],.node[data-type="test_run"],.node[data-type="test_result"]{--type:var(--t-verify)}
 .node[data-type="hazard"],.node[data-type="risk_control"]{--type:var(--t-risk)}
 .node[data-type="defect"]{--type:var(--danger)}
@@ -444,7 +444,7 @@ const ns=['http:','','www.w3.org/2000/svg'].join('/');
 const nodes=new Map(data.nodes.map(n=>[n.id,n]));
 const linksByNode=new Map(data.nodes.map(n=>[n.id,[]]));
 data.links.forEach(e=>{linksByNode.get(e.src)?.push(e);if(e.dst!==e.src)linksByNode.get(e.dst)?.push(e)});
-const groups=[['Needs & system',['user_need','system_req']],['Requirements',['software_req']],['Design & changes',['component','software_unit','code_change']],['Verification',['test_case','test_run','test_result']],['Risk',['hazard','risk_control']],['Other evidence',[]]];
+const groups=[['Needs & system',['user_need','system_req']],['Requirements',['software_req']],['Design & changes',['component','software_unit','code_change','code_file']],['Verification',['test_case','test_run','test_result']],['Risk',['hazard','risk_control']],['Other evidence',[]]];
 const baselineIDs=new Set(data.findings.filter(f=>f.scope==='baseline').flatMap(f=>[f.artifact,f.artifact_id,...(f.missing||[]),...(f.unexpected||[])].filter(Boolean)));
 const preferred=nodes.has('SRS-021')?'SRS-021':data.nodes[0]?.id||null;
 let citedContext=null;

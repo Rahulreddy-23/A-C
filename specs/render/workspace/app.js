@@ -23,7 +23,7 @@ const SELECTORS = {
 };
 const TYPES = {
   user_need: 'User need', system_req: 'System requirement', software_req: 'Software requirement', component: 'Software item',
-  software_unit: 'Software unit', code_change: 'Code change', test_case: 'Test case', test_result: 'Test result', test_run: 'Test run',
+  software_unit: 'Software unit', code_change: 'Code change', code_file: 'Code file', test_case: 'Test case', test_result: 'Test result', test_run: 'Test run',
   risk_control: 'Risk control', hazard: 'Hazard', defect: 'Defect', review: 'Review', action_item: 'Action item',
   adr: 'Architecture decision', soup: 'SOUP', document_section: 'Document section'
 };

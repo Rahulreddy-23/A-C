@@ -70,7 +70,7 @@ def rtm(graph: dict, release: str = "1.1") -> list[dict]:
                     e["dst"] for e in edges if e["src"] == id and e["type"] == "allocated_to"
                 ),
                 "tests": tests,
-                "changes": incoming("implements", ("code_change",)),
+                "changes": incoming("implements", ("code_change", "code_file")),
                 "units": incoming("implements", ("software_unit",)),
                 "results": [
                     {

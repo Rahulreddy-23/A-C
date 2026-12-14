@@ -17,7 +17,7 @@ REQUIREMENT_TYPES = ("user_need", "system_req", "software_req")
 TRACE = {
     "architecture": ("Architecture (SAD)", "allocated_to", "out", ("component",)),
     "design": ("Design (SDD)", "implements", "in", ("software_unit",)),
-    "code": ("Code", "implements", "in", ("code_change",)),
+    "code": ("Code", "implements", "in", ("code_change", "code_file")),
     "verification": ("Verification", "verifies", "in", ("test_case",)),
     "risk": ("Risk controls", "implements", "out", ("risk_control",)),
 }

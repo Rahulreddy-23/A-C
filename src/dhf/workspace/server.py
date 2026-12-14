@@ -508,6 +508,8 @@ def make_workspace_server(
                     return self.reply(200, page_html.encode(), "text/html; charset=utf-8")
                 if action == "changes":
                     return self.json(200, workspace.changes(actor, doc))
+                if action == "redline":
+                    return self.json(200, workspace.redline(actor, doc))
                 if action == "draft":
                     with lock:
                         job = dict(jobs.get((pid, doc)) or {})

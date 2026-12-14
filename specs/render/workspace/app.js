@@ -422,7 +422,7 @@ async function documentPage(doc) {
   const profile = ctx.session.profile.documents[doc];
   const row = ctx.project.documents.find(d => d.type === doc);
   const [state, drafting] = await Promise.all([api(docRoute(doc) + '/inputs'), api(docRoute(doc) + '/draft')]);
-  const changes = drafting.draft ? await api(docRoute(doc) + '/changes').catch(() => null) : null;
+  const [changes, redline] = drafting.draft ? await Promise.all([api(docRoute(doc) + '/changes').catch(() => null), api(docRoute(doc) + '/redline').catch(() => null)]) : [null, null];
   const future = !!profile.future;
   const hasInputs = state.snapshot || state.uploads.length;
   return [head(profile.title + ' (' + SHORT[doc] + ')', future ? 'Collect this document\'s inputs now. Drafting it from the browser is not available yet.' : 'Inputs, a cited draft, review and approval for this document.',
@@ -430,7 +430,96 @@ async function documentPage(doc) {
     needsRelease(), steps(row?.stage || 'no_inputs', row?.draft, future),
     h('div', {class: 'cols', style: 'margin-top:16px'},
       h('div', {}, sourceSection(doc, state), uploadSection(doc, state)),
-      h('div', {}, future ? null : draftSection(doc, drafting, changes), evidenceSection(state)))];
+      h('div', {}, future ? null : draftSection(doc, drafting, changes), evidenceSection(state))),
+    redline ? redlineSection(doc, redline) : null];
+}
+
+/* redline: the latest draft against the text it replaced, as Word tracks it */
+const MD_LINK = /\[([^\]]+)\]\(([^)]+)\)/g, AI_MARK = /^\*\*\[(Inferred|Suggested)[^\]]*\]\*\*\s*/;
+function cite(label) {
+  const [id, rev] = label.split('@');
+  const short = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
+  return h('span', {class: 'cite', title: label}, short, rev ? h('span', {text: '@' + rev}) : null);
+}
+function richText(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(MD_LINK)) {
+    out.push(text.slice(last, m.index).replaceAll('**', ''), cite(m[1]));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last).replaceAll('**', ''));
+  return out;
+}
+function redlineTable(item) {
+  return h('table', {class: 'rl-table'}, item.rows.map((row, r) => h('tr', {}, row.map((cell, c) => {
+    const old = item.previous_rows?.[r]?.[c];
+    const edited = item.previous_rows && old !== cell;
+    return h(r === 0 ? 'th' : 'td', {}, edited ? [old ? h('del', {}, richText(old)) : null, ' ', h('ins', {}, richText(cell))] : richText(cell));
+  }))));
+}
+// Words two versions of a paragraph share stay plain; only the changed words are marked.
+function wordDiff(a, b) {
+  const x = a.split(/(\s+)/), y = b.split(/(\s+)/), n = x.length, m = y.length;
+  if (n * m > 40000) return null;  // shortcut: very long paragraphs keep whole-paragraph rows
+  const L = Array.from({length: n + 1}, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  const push = (tag, t) => { const last = out[out.length - 1]; if (last && last[0] === tag) last[1] += t; else out.push([tag, t]); };
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (x[i] === y[j]) { push('', x[i]); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) push('del', x[i++]); else push('ins', y[j++]);
+  }
+  while (i < n) push('del', x[i++]);
+  while (j < m) push('ins', y[j++]);
+  return out;
+}
+function pairEdits(items) {
+  const out = [];
+  for (let k = 0; k < items.length; k++) {
+    const a = items[k], b = items[k + 1];
+    const words = a.change === 'delete' && b?.change === 'insert' && a.type === b.type && a.text && b.text ? wordDiff(a.text.replace(AI_MARK, ''), b.text.replace(AI_MARK, '')) : null;
+    if (words) { out.push({...b, change: 'edit', words}); k++; } else out.push(a);
+  }
+  return out;
+}
+function redlineRow(item) {
+  if (item.change === 'skip') {
+    const more = h('button', {class: 'rl-skip', type: 'button', text: 'Show ' + plural(item.skipped, 'unchanged paragraph')});
+    more.addEventListener('click', () => more.replaceWith(...item.hidden.map(redlineRow)));
+    return more;
+  }
+  const kind = item.change === 'insert' ? 'ins' : item.change === 'delete' ? 'del' : item.previous_rows || item.words ? 'edit' : '';
+  const text = item.text || '';
+  const ai = text.match(AI_MARK);
+  const body = item.words ? h('span', {}, item.words.map(([tag, t]) => tag ? h(tag, {}, richText(t)) : richText(t)))
+    : item.type === 'table' ? redlineTable(item) : item.type === 'diagram' ? h('details', {}, h('summary', {class: 'muted', text: 'Diagram source · ' + plural(text.split('\n').length, 'line')}), h('pre', {class: 'rl-pre', text}))
+    : h(kind === 'ins' ? 'ins' : kind === 'del' ? 'del' : 'span', {}, richText(ai ? text.slice(ai[0].length) : text));
+  const cited = [...new Set([...text.matchAll(MD_LINK)].map(m => m[1]))];
+  return h('div', {class: ['rl-row', kind, item.type === 'heading' ? 'h' : ''].join(' ').trim()},
+    h('div', {class: 'rl-gutter', text: {ins: 'Added', del: 'Removed', edit: 'Edited'}[kind] || ''}),
+    h('div', {class: 'rl-text'}, body),
+    h('div', {class: 'rl-side'},
+      ai ? h('span', {class: 'badge ai', text: ai[1] === 'Inferred' ? 'AI-inferred' : 'Suggested · review required'}) : null,
+      cited.length ? [h('b', {text: 'Sources'}), h('div', {}, cited.map(cite))] : null));
+}
+function redlineSection(doc, data) {
+  const c = data.counts, v = data.version;
+  const word = download(docRoute(doc) + '/files/' + doc + '.docx', 'Download Word');
+  const rows = h('div', {class: 'redline'}, pairEdits(data.items).map(redlineRow));
+  if (!data.has_base) {
+    return section('Draft v' + v, 'first version', h('p', {class: 'muted', text: 'Nothing to compare yet: this is the first draft. After the next update, this shows what changed, the way Word tracks it.'}),
+      h('details', {class: 'rl-read'}, h('summary', {text: 'Read draft v' + v + ' here'}), rows));
+  }
+  const changed = c.inserted + c.deleted + c.tables_edited;
+  const legend = h('span', {class: 'legend'},
+    h('span', {class: 'key ins', text: 'Added'}), plural(c.inserted, 'paragraph'),
+    h('span', {class: 'key del', text: 'Removed'}), plural(c.deleted, 'paragraph'),
+    c.tables_edited ? [h('span', {class: 'key edit', text: 'Edited'}), plural(c.tables_edited, 'table')] : null,
+    h('span', {text: '· Word shows the same changes as tracked changes.'}));
+  return section('What changed in v' + v, 'against v' + (v - 1),
+    h('div', {class: 'rl-toolbar'}, legend, word),
+    changed ? rows : h('p', {class: 'muted', text: 'No paragraph changed. Word has nothing to track.'}));
 }
 function steps(stageName, draft, future) {
   const at = {no_inputs: 0, inputs_ready: 1, draft: 2, in_review: 2, ready: 3, approved: 4}[stageName] ?? 0;

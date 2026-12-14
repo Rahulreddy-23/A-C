@@ -21,7 +21,7 @@ from dhf.graph import Store, diff_graph
 from dhf.impact import impact, regenerate
 from dhf.llm import LLM, canonical
 from dhf.models.evidence import validate_graph
-from dhf.render import render_docx
+from dhf.render import paragraph_diff, render_docx
 from dhf.render.explorer import evidence_findings
 from dhf.review import (
     author_section,
@@ -680,6 +680,60 @@ class Workspace:
                 }
                 for id, a in nodes.items()
             },
+        }
+
+    def redline(self, actor: str, doc: str) -> dict:
+        """The latest draft against the text it replaced, paragraph by paragraph, as the
+        Word redline shows it. A table whose cells changed keeps its previous rows. Long
+        unchanged runs fold to their first and last three."""
+        self.require_member(actor)
+        self.document(doc)
+        manifest = self.manifest(doc)
+        if manifest is None:
+            raise WorkspaceError(404, "Generate a draft first.")
+        out = self.drafts_dir(doc)
+        previous = out / f"{doc}.previous.md"
+        base = previous.read_text(encoding="utf-8") if previous.is_file() else ""
+        diff = paragraph_diff(base, (out / f"{doc}.md").read_text(encoding="utf-8"))
+        items: list[dict] = []
+        run: list[dict] = []
+
+        def flush() -> None:
+            if base and len(run) > 6:
+                hidden = run[3:-3]
+                skip = {"change": "skip", "type": "skip", "skipped": len(hidden), "hidden": hidden}
+                items.extend([*run[:3], {"text": None, "rows": None, "previous_rows": None, **skip}])
+                items.extend(run[-3:])
+            else:
+                items.extend(run)
+            run.clear()
+
+        edited = 0
+        for entry in diff:
+            block = entry["block"]
+            before = entry.get("previous_rows")
+            item = {
+                "change": entry["change"],
+                "type": block["type"],
+                "text": block.get("text"),
+                "rows": block.get("rows"),
+                "previous_rows": before if before != block.get("rows") else None,
+                "skipped": None,
+            }
+            if entry["change"] == "equal" and item["previous_rows"] is None:
+                run.append(item)
+                continue
+            edited += item["previous_rows"] is not None
+            flush()
+            items.append(item)
+        flush()
+        changes = [e["change"] for e in diff]
+        counts = {"inserted": changes.count("insert"), "deleted": changes.count("delete")}
+        return {
+            "version": manifest["doc_version"],
+            "has_base": bool(base),
+            "counts": {**counts, "tables_edited": edited},
+            "items": items,
         }
 
     def rerender(self, doc: str, markdown: str, manifest: dict, redline: bool = True) -> None:

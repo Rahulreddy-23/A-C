@@ -381,6 +381,42 @@ def test_bulk_review_redraft_changes_and_rtm_export(tmp_path, monkeypatch) -> No
     assert fresh["redrafted"] and fresh["version"] == 3
 
 
+def test_redline_preview_shows_tracked_paragraphs(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path / "llm"))
+    workspace = Workspace(tmp_path / "w", "w", "owner", ["peer"])
+    workspace.save_details("owner", ProjectInput(name="W", release="2.0"))
+    with pytest.raises(WorkspaceError, match="Generate a draft first"):
+        workspace.redline("owner", "sstr")
+    graph = ingest_fixtures()
+    for item in graph["artifacts"]:
+        item["attributes"]["synthetic"] = True
+    monkeypatch.setattr(Workspace, "graph", lambda self, actor, doc: graph)
+    workspace.draft("owner", "sstr", "mock")
+    first = workspace.redline("owner", "sstr")
+    assert first["version"] == 1 and first["has_base"] is False
+    assert first["counts"] == {"inserted": 0, "deleted": 0, "tables_edited": 0}
+    assert first["items"] and {i["change"] for i in first["items"]} == {"equal"}
+    workspace.save_details("owner", ProjectInput(name="W", release="2.1"))
+    workspace.draft("owner", "sstr", "mock")
+    after = workspace.redline("owner", "sstr")
+    assert after["version"] == 2 and after["has_base"] is True
+    assert after["counts"] == {"inserted": 0, "deleted": 0, "tables_edited": 1}
+    assert {i["change"] for i in after["items"]} <= {"insert", "delete", "equal", "skip"}
+    assert any(i["change"] == "skip" for i in after["items"])
+    for skip in (i for i in after["items"] if i["change"] == "skip"):  # opens in place
+        assert skip["skipped"] > 0 and len(skip["hidden"]) == skip["skipped"]
+        assert {i["change"] for i in skip["hidden"]} == {"equal"}
+    run = 0
+    for i in after["items"]:  # no run of more than 6 unchanged paragraphs is shown
+        run = run + 1 if i["change"] == "equal" and not i["previous_rows"] else 0
+        assert run <= 6
+    (table,) = [i for i in after["items"] if i["previous_rows"]]  # the release cell changed
+    assert table["change"] == "equal" and table["type"] == "table"
+    assert any(r[0] == "2.0" for r in table["previous_rows"]) and any(r[0] == "2.1" for r in table["rows"])
+    with pytest.raises(WorkspaceError):
+        workspace.redline("stranger", "sstr")
+
+
 def test_rtm_cells_never_run_as_spreadsheet_formulas() -> None:
     assert cell_text("=HYPERLINK(1)") == "'=HYPERLINK(1)"
     assert cell_text("@SUM(A1)") == "'@SUM(A1)"

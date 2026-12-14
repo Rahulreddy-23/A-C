@@ -677,3 +677,34 @@ Browser checks (synthetic Kestrel and Pump Platform projects, scratch copy):
 - **Gap tables:** 0 blank rows out of 32.
 
 A plain-language guide with screenshots of every screen is kept locally in `docs/guide/` (not committed).
+
+### BD workspace shell, GitHub tokens, Copilot credits and redline — 2026-12-15
+
+The owner found the workspace hard to follow and could not see their GitHub tokens or Copilot credits (ADR-052). This is the first of three PRs; the code knowledge base with the code trace graph, and AI questions with a changes timeline, follow.
+
+- **Shell:** a dark navy sidebar with the BD logo, project cards, document cards and a top bar showing which AI drafts and how many Copilot requests are left. Light and dark appearance.
+- **Document steps:** each document opens on Inputs, Evidence, Draft, Review or Approve, wherever its work is, with Back and Next.
+- **Redline in the browser:** what changed in the latest draft against the last one, word by word, with edited table cells, cited sources and AI-inferred text marked. Long unchanged runs fold away.
+- **Sources:** every uploaded file, by document, with its redaction count.
+- **GitHub:** a Copilot token (fine-grained, personal, Copilot Requests; classic tokens refused) and a repository token (read-only, or reuse the Copilot one). Test shows the account, SSO and expiry; Check Copilot shows clearance for company data and GitHub's monthly allowance. Tokens are encrypted, shown by their last four characters only, and redacted from uploads. GitHub is only read.
+- **AI per project:** Offline rules or GitHub Copilot, with the identity a draft will use and both credit counts.
+
+Acceptance evidence:
+
+```text
+uv run pytest -q  →  221 passed in 180.32s (0:03:00)
+uv run ruff check --extend-exclude='Frontend Proj' .  →  All checks passed!
+uv run ruff format --check --extend-exclude='Frontend Proj' .  →  149 files already formatted
+```
+
+Browser checks (synthetic Kestrel project, scratch copy, 1440 × 900 light and dark, and 760 px):
+- **Token handling:** a fake Copilot token saved with an unreachable API address showed `…abcd`, and Test answered "Could not reach GitHub at http://127.0.0.1:9. Check the address and your network." The token appeared nowhere in the page or the server log.
+- **Credits:** with a recorded check, the top bar read "Copilot · @login · 163 left", the GitHub page listed chat requests and code completions (used, included, left, reset date), and Overview showed the allowance with an orange "Expires in 5 days".
+- **Flow:** a requirements file uploaded to the SDD opened it on Draft; Generate draft with Offline rules produced v1 and the page stayed on Draft. The SAD's Draft and Review steps showed the v2 redline (4 paragraphs added, 4 removed, 4 tables edited).
+- **Provider switch:** choosing GitHub Copilot updated the top bar; it is refused with a link to GitHub when no Copilot token exists.
+- No sideways scroll at 760 px; no console errors other than the intended unreachable-GitHub test.
+
+Deviations: `Frontend Proj/` (an untracked reference app) is excluded from local ruff runs; it is not committed.
+
+Known issues: none new. Pending live verification: Check Copilot against a real Copilot account in the workspace (the allowance call itself was verified live from the command line).
+

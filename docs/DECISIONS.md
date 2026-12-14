@@ -415,3 +415,18 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - Hosting is a separate piece of work: HTTPS and a public URL, session expiry, per-person credit caps (they are shared today), and the local-processing rule for company data on a server.
   - Each person who drafts company data needs their account fingerprint in `DHF_REAL_DATA_DESTINATION_SHA256`.
   - Fusion may use models from several vendors; the company's Copilot policy decides which.
+
+## ADR-052 — BD workspace shell and visible connections (2026-12-15)
+
+- **Context:** The owner could not find their GitHub tokens or Copilot credits, and found the workspace hard to follow. They asked for the layout of a reference review app in BD colours, with every connection visible.
+- **Decision:**
+  - The page is written as separate HTML, CSS and JS files under `specs/render/workspace/` and assembled into one response at start-up. The strict content policy (inline only, no external resources) is unchanged.
+  - Each project holds two GitHub token slots, encrypted like Azure PATs. The **Copilot** slot drafts; Copilot accepts only fine-grained tokens owned by a personal account with Copilot Requests, so classic `ghp_` tokens are refused there. The **repositories** slot is for the code knowledge base, needs read-only Contents and Metadata, and may reuse the Copilot token. GitHub is only read: the client refuses any non-GET request.
+  - **Check Copilot** records the account fingerprint, whether it is cleared for company data, and GitHub's own monthly allowance (`account.getQuota`). The top bar, Settings → AI, Overview and the GitHub page show what is left.
+  - Each project chooses Offline rules or GitHub Copilot. A draft uses the person's GitHub sign-in first, then the project Copilot token, then `COPILOT_GITHUB_TOKEN`.
+  - Each document opens on a five-step page (Inputs, Evidence, Draft, Review, Approve), and the latest draft's redline is readable in the browser.
+- **Consequences:**
+  - UI changes need a server restart, because the page is assembled once at start-up.
+  - The allowance is GitHub's count, read at Check Copilot, not live. The app's own credit cap still applies on top.
+  - Reading the allowance opens a second Copilot session per check.
+

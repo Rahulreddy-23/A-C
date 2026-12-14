@@ -149,15 +149,17 @@ def make_workspace_server(
 
     def start_draft(pid: str, workspace: Workspace, actor: str, doc: str, fresh: bool) -> dict:
         workspace.document(doc)
+        provider = workspace.ai_provider() or setting("DHF_PROVIDER", "mock")
+        with lock:
+            signed_in = tokens.get(actor)
+        # The person's GitHub sign-in, else the project's visible Copilot token, else .env.
+        # Decrypted before the lock is taken, so a bad key cannot leave drafting locked.
+        token = signed_in or (workspace.github_token("copilot") if provider == "copilot" else None)
         if not drafting.acquire(blocking=False):
             raise WorkspaceError(409, "Another draft is being prepared. Try again when it ends.")
-        provider = workspace.ai_provider() or setting("DHF_PROVIDER", "mock")
         job = {"state": "running", "provider": provider, "started_at": now()}
         with lock:
             jobs[(pid, doc)] = job
-            signed_in = tokens.get(actor)
-        # The person's GitHub sign-in, else the project's visible Copilot token, else .env.
-        token = signed_in or workspace.github_token("copilot")
 
         def work() -> None:
             try:

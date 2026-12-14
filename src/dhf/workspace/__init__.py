@@ -351,8 +351,11 @@ class Workspace:
         encrypted = self.cipher().encrypt(token.encode()) if token else None
         with self.database() as db:
             db.execute("BEGIN IMMEDIATE")
-            if values["same_as_copilot"] and self.github_row(db, "copilot") is None:
-                raise WorkspaceError(400, "Save the Copilot token first.")
+            if values["same_as_copilot"]:
+                source = self.github_row(db, "copilot")
+                if source is None:
+                    raise WorkspaceError(400, "Save the Copilot token first.")
+                values["api_url"] = source["api_url"]  # the token only goes to its own API
             db.execute(
                 """INSERT INTO github_connections (project_id, slot, api_url, encrypted_token,
                    token_last4, token_type, saved_at, expiry, checked, same_as_copilot)
@@ -400,6 +403,8 @@ class Workspace:
             raise WorkspaceError(400, "Save a token first.")
         with self.database() as db:
             row = self.github_row(db, slot)
+            if row is not None and row["same_as_copilot"]:
+                row = self.github_row(db, "copilot")  # a reused token goes to its own API only
         assert row is not None
         reader = GitHubReader(row["api_url"], token)
         try:
@@ -449,8 +454,9 @@ class Workspace:
         self.require_member(actor)
         if provider not in ("mock", "copilot"):
             raise WorkspaceError(400, "Choose Offline rules or GitHub Copilot.")
-        identity = signed_in or self.github_token("copilot") or setting("COPILOT_GITHUB_TOKEN")
-        if provider == "copilot" and not identity:
+        if provider == "copilot" and not (
+            signed_in or self.github_token("copilot") or setting("COPILOT_GITHUB_TOKEN")
+        ):
             raise WorkspaceError(422, "Save a Copilot token first.", "Open GitHub")
         with self.database() as db:
             db.execute(

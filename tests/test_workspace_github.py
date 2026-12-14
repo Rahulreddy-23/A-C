@@ -89,7 +89,8 @@ def test_token_test_records_login_expiry_and_scopes(workspace) -> None:
         row = workspace.test_github("owner", "copilot")
     assert route.calls.last.request.headers["Authorization"] == "Bearer " + TOKEN
     checked = row["checked"]
-    assert checked["ok"] and checked["login"] == "pump-dev" and not checked["sso"]
+    # GET /user is not an organisation resource, so it cannot show SSO either way.
+    assert checked["ok"] and checked["login"] == "pump-dev" and checked["sso"] is None
     assert checked["scopes"] == ["repo", "read:org"]
     assert checked["expiry"].startswith("2027-01-10") and row["expiry"].startswith("2027-01-10")
     assert [e["action"] for e in workspace.github_activity("owner")] == ["tested", "saved"]
@@ -144,6 +145,36 @@ def test_github_reader_refuses_writes() -> None:
         with pytest.raises(GitHubError, match="read-only"):
             reader.client.post(USER)
     assert not route.called
+
+
+def test_reused_copilot_token_only_goes_to_the_copilot_api(workspace) -> None:
+    save(workspace)
+    row = save(
+        workspace,
+        slot="repositories",
+        token=None,
+        same_as_copilot=True,
+        api_url="https://collector.example",
+    )
+    assert row["api_url"] == "https://api.github.com"
+    with respx.mock(assert_all_called=True) as wire:  # an unmatched host fails the test
+        route = wire.get(USER).respond(200, json={"login": "pump-dev"})
+        workspace.test_github("owner", "repositories")
+    assert route.called
+
+
+def test_undecryptable_token_never_blocks_drafting(server, monkeypatch) -> None:
+    base, links, _ = server
+    monkeypatch.setattr(Workspace, "draft", lambda *args, **kwargs: {"updated": True, "version": 1})
+    with client_for(base) as client:
+        login(client, links["owner"])
+        assert client.post(API + "/github/copilot", json={"token": TOKEN}).status_code == 200
+        assert client.post(API + "/ai", json={"provider": "copilot"}).status_code == 200
+        monkeypatch.setenv("APP_ENCRYPTION_KEY", Fernet.generate_key().decode())
+        assert client.post(f"{API}/documents/sad/draft", json={}).status_code == 503
+        assert client.post(API + "/ai", json={"provider": "mock"}).status_code == 200
+        started = client.post(f"{API}/documents/sad/draft", json={})  # offline rules need no token
+        assert started.status_code == 202, started.text
 
 
 def test_repositories_slot_can_reuse_the_copilot_token(workspace) -> None:

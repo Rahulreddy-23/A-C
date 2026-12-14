@@ -481,7 +481,7 @@ async function documentPage(doc, step) {
     evidence: state.snapshot ? plural(state.snapshot.items.length, 'work item') : state.uploads.length ? plural(state.uploads.length, 'input file') : 'Nothing yet',
     draft: draft ? 'v' + draft.version + ' · ' + plural(draft.sections.length, 'section') : 'Not drafted',
     review: draft ? draft.readiness.ready ? 'Ready to approve' : plural(draft.readiness.blockers.length, 'blocker') : 'After the draft',
-    approve: approved ? 'v' + row.version + ' approved' : 'eQMS reference'};
+    approve: approved ? (draft ? 'v' + draft.version + ' approved' : 'Approved') : 'eQMS reference'};
   const stepper = h('nav', {class: 'stepper', 'aria-label': 'Document steps', style: 'grid-template-columns:repeat(' + steps.length + ',minmax(0,1fr))'}, steps.map(([k, label], i) =>
     h('a', {href: at('documents/' + doc + '/' + k), class: done(i) ? 'done' : null, 'aria-current': i === index ? 'step' : null},
       h('span', {class: 'n', 'aria-hidden': 'true'}, done(i) ? icon(CHECK, 14) : String(i + 1)),
@@ -1110,7 +1110,7 @@ function tokenCard(slot, rows) {
   copy?.addEventListener('click', () => navigator.clipboard?.writeText(cp.fingerprint).then(() => say(status, 'Fingerprint copied.', 'ok'), () => say(status, cp.fingerprint)));
   const checks = [
     c.ok ? checkRow('ok', 'Token works', 'Signed in to GitHub as @' + c.login + ' · ' + when(c.at)) : checkRow('na', 'Token works', 'Select Test to check it.'),
-    c.ok ? checkRow('ok', 'SSO', 'GitHub did not ask for SSO authorization.') : checkRow('na', 'SSO', 'Checked with Test.')];
+    checkRow('na', 'SSO', 'Checked when a repository is first read.')];  // GET /user cannot show SSO
   if (slot === 'copilot') checks.push(
     cp ? checkRow('ok', 'GitHub Copilot', 'Copilot accepted this token · ' + when(cp.at)) : checkRow('na', 'GitHub Copilot', 'Select Check Copilot.'),
     !cp ? checkRow('na', 'Cleared for company data', 'Checked with Check Copilot.')

@@ -686,7 +686,7 @@ The owner found the workspace hard to follow and could not see their GitHub toke
 - **Document steps:** each document opens on Inputs, Evidence, Draft, Review or Approve, wherever its work is, with Back and Next.
 - **Redline in the browser:** what changed in the latest draft against the last one, word by word, with edited table cells, cited sources and AI-inferred text marked. Long unchanged runs fold away.
 - **Sources:** every uploaded file, by document, with its redaction count.
-- **GitHub:** a Copilot token (fine-grained, personal, Copilot Requests; classic tokens refused) and a repository token (read-only, or reuse the Copilot one). Test shows the account, SSO and expiry; Check Copilot shows clearance for company data and GitHub's monthly allowance. Tokens are encrypted, shown by their last four characters only, and redacted from uploads. GitHub is only read.
+- **GitHub:** a Copilot token (fine-grained, personal, Copilot Requests; classic tokens refused) and a repository token (read-only, or reuse the Copilot one). Test shows the account and expiry (SSO is checked when repositories are first read, in the next PR); Check Copilot shows clearance for company data and GitHub's monthly allowance. Tokens are encrypted, shown by their last four characters only, and redacted from uploads. GitHub is only read.
 - **AI per project:** Offline rules or GitHub Copilot, with the identity a draft will use and both credit counts.
 
 Acceptance evidence:

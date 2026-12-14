@@ -101,7 +101,7 @@ class GitHubReader:
             "login": response.json().get("login"),
             "expiry": parse_expiry(expiry) if expiry else None,
             "scopes": [s.strip() for s in scopes.split(",") if s.strip()],
-            "sso": False,
+            "sso": None,  # /user is not an organisation resource: SSO shows on repository reads
         }
 
 

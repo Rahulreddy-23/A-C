@@ -195,7 +195,8 @@ def make_workspace_server(
             budget = {}
         with lock:
             signed_in = tokens.get(actor)
-        project = next((r for r in workspace.github_public(actor) if r["slot"] == "copilot"), None)
+        saved = workspace.github_public(actor)
+        project = next((r for r in saved if r["slot"] == "copilot"), None)
         environment = setting("COPILOT_GITHUB_TOKEN")
         if signed_in:  # with GitHub sign-in on, the actor is the GitHub login
             identity = {"kind": "github_sign_in", "mask": "…" + signed_in[-4:], "login": actor}
@@ -208,6 +209,10 @@ def make_workspace_server(
             identity = {"kind": "none", "mask": None, "login": None}
         return {
             "provider": provider,
+            "github": [
+                {k: row[k] for k in ("slot", "mask", "expiry", "checked", "same_as_copilot")}
+                for row in saved
+            ],
             "source": "project" if chosen else "environment",
             "choices": ["mock", "copilot"],
             "identity": identity,
@@ -402,9 +407,12 @@ def make_workspace_server(
             if self.command == "GET" and path in ("", "/"):
                 documents = [light(d) for d in workspace.documents(actor)]
                 graph = workspace.project_graph(actor)
+                ai = ai_settings(workspace, actor)
                 provenance = {
                     **workspace.provenance(),
-                    "provider": workspace.ai_provider() or setting("DHF_PROVIDER", "mock"),
+                    "provider": ai["provider"],
+                    "ai_login": ai["identity"]["login"],
+                    "github": ai["github"],
                     "artifacts": len(graph["artifacts"]),
                     "synthetic": bool(graph["artifacts"])
                     and all(a["attributes"].get("synthetic") for a in graph["artifacts"]),

@@ -205,13 +205,16 @@ def test_github_routes_never_return_the_token(server) -> None:
         assert saved.status_code == 200 and saved.json()["mask"] == "…1234"
         tested = client.post(API + "/github/copilot/test")
         assert tested.status_code == 200 and tested.json()["checked"]["login"] == "pump-dev"
+        project = client.get(API).json()["provenance"]  # feeds the AI chip and the sidebar
+        assert project["ai_login"] == "pump-dev"
+        assert [(g["slot"], g["mask"]) for g in project["github"]] == [("copilot", "…1234")]
         settings = client.get(API + "/settings").json()
         assert [row["slot"] for row in settings["github"]] == ["copilot"]
         assert [e["action"] for e in settings["github_audit"]] == ["tested", "saved"]
         assert client.post(API + "/github/repositories/check").status_code == 404
         assert client.delete(API + "/github/copilot").status_code == 200
         assert client.get(API + "/settings").json()["github"] == []
-    assert "ABCDEFGH" not in saved.text + tested.text + json.dumps(settings)
+    assert "ABCDEFGH" not in saved.text + tested.text + json.dumps(settings) + json.dumps(project)
 
 
 def test_ai_provider_switch_and_token_precedence(server, monkeypatch) -> None:

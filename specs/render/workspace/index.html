@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DHF Automation</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="startup" id="startup"><p id="startup-text" role="status">Opening the workspace…</p></div>
+<div class="app" id="app" hidden>
+<header class="top">
+<button class="btn quiet menu" id="menu" type="button" aria-controls="rail" aria-expanded="false" aria-label="Open navigation"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+<a class="brand" href="#/projects" aria-label="DHF Automation: all projects"><img class="brand-logo" src="{{BD_LOGO}}" alt="BD" width="71" height="28"><span class="brand-name">DHF Automation</span></a>
+<div class="switch" id="switch" hidden><span class="crumb" aria-hidden="true">/</span><details class="picker" id="picker"><summary id="picker-label"></summary><div class="picker-menu" id="picker-menu"></div></details></div>
+<span class="class" id="data-class"></span>
+<span class="spacer"></span>
+<button class="btn quiet" id="theme" type="button">Dark appearance</button>
+<span class="who" id="who"></span>
+</header>
+<nav class="rail" id="rail" aria-label="Workspace"></nav>
+<main id="main" tabindex="-1"></main>
+<footer class="status" id="status" aria-label="Evidence provenance"></footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

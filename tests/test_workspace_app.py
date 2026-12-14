@@ -25,6 +25,7 @@ from dhf.review import (
 from dhf.trace import coverage, rtm
 from dhf.workspace import Workspace
 from dhf.workspace.insights import dashboard, describe, gap_groups, requirement_trace
+from dhf.workspace.page import assemble_page
 from dhf.workspace.server import cell_text, make_workspace_server
 from dhf.workspace.sources import ProjectInput, WorkspaceError
 
@@ -100,8 +101,15 @@ def test_every_finding_rule_has_exactly_one_gap_category() -> None:
     assert sorted(assigned) == sorted(set(assigned)) and set(assigned) == rules
 
 
+def test_assembled_page_inlines_every_part() -> None:
+    page = assemble_page().decode("utf-8")
+    assert 'src="app.js"' not in page and 'href="styles.css"' not in page
+    assert page.count("<script>") == 1 and "{{BD_LOGO}}" not in page
+    assert 'src="data:image/png;base64,' in page
+
+
 def test_workspace_page_routes_exist_and_load_nothing_external() -> None:
-    page = Path("specs/render/workspace.html").read_text(encoding="utf-8")
+    page = assemble_page().decode("utf-8")
     assert not re.search(r"""(?:src|href|action)=["']?(?:https?:)?//""", page)
     for route in set(re.findall(r'href="#/([a-z]+)', page)):
         assert route + ":" in page  # each linked area has a page handler

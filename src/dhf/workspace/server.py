@@ -25,6 +25,7 @@ from dhf.serve import LocalServer, LoopbackHandler
 from dhf.trace import results_summary
 from dhf.workspace import Workspace, github
 from dhf.workspace.insights import dashboard, review_items
+from dhf.workspace.page import assemble_page
 from dhf.workspace.sources import ConnectionInput, ProjectInput, WorkspaceError, now
 from dhf.workspace.uploads import ALLOWED_TYPES, MAX_FILE_BYTES
 
@@ -84,7 +85,7 @@ def make_workspace_server(
     jobs: dict[tuple[str, str], dict] = {}
     lock, drafting = threading.Lock(), threading.Lock()
     cookie_name = "dhf_session_" + secrets.token_hex(8)
-    page = Path("specs/render/workspace.html").read_bytes()
+    page = assemble_page()
 
     def discover() -> dict[str, Path]:
         """Workspaces this owner started, side by side with the first project's folder."""

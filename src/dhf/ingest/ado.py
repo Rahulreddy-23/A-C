@@ -46,6 +46,19 @@ RECIPROCAL = {
 }
 
 
+GITHUB_LINK = re.compile(r"vstfs:///GitHub/(Commit|PullRequest)/[^/]+?%2[Ff]([0-9a-fA-F]{40}|\d+)")
+
+
+def github_links(item: dict) -> list[dict]:
+    """GitHub commits and pull requests Azure Boards records on a work item (ArtifactLink)."""
+    return [
+        {"kind": "commit" if found.group(1) == "Commit" else "pull", "ref": found.group(2).lower()}
+        for relation in item.get("relations") or []
+        if relation.get("rel") == "ArtifactLink"
+        and (found := GITHUB_LINK.fullmatch(relation.get("url", "")))
+    ]
+
+
 class ReadOnlyViolation(PermissionError):
     """Raised before any non-read request can leave the process."""
 
@@ -422,6 +435,8 @@ class ADO:
                 artifact["attributes"]["duplicate_document_id"] = artifact["id"]
                 artifact["id"] = f"ADO-{item['id']}"
                 self.report["duplicate document IDs (kept as ADO-<id>)"] += 1
+            if github := github_links(item):  # resolved against fetched repositories later
+                artifact["attributes"]["github_links"] = github
             artifacts.append(artifact)
             native_ids[str(item["id"])] = artifact["id"]
             item_kinds[str(item["id"])] = artifact["type"]

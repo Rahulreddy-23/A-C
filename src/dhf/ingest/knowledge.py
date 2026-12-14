@@ -22,6 +22,11 @@ MAX_BODY = 6000
 MAX_CHUNK = 6000
 
 
+def mentions(text: str | None, pattern: re.Pattern) -> list[str]:
+    """Azure Boards references (AB#<n>) in a commit or PR text; links are removed first."""
+    return list(dict.fromkeys(f"AB#{n}" for n in pattern.findall(URL.sub(" ", text or ""))))
+
+
 def blob_sha(raw: bytes) -> str:
     """Git's blob object ID, so a file's revision matches `git hash-object`."""
     return hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
@@ -319,16 +324,12 @@ def build_knowledge(
         chunks += pieces
     code = {a["attributes"]["path"]: a["id"] for a in artifacts if a["type"] == "code_file"}
     ab = re.compile(mapping["ab_pattern"])
-
-    def mentions(text: str | None) -> list[str]:
-        return list(dict.fromkeys(f"AB#{n}" for n in ab.findall(URL.sub(" ", text or ""))))
-
     changes: list[dict] = []
-    candidates = 0
+    referencing = 0
 
+    # Every read commit and merged PR is a candidate: Azure DevOps may link one that names no
+    # ID. resolve_links keeps only those that end up linked to a requirement.
     def change(id: str, title: str, body: str, item: dict, attributes: dict) -> None:
-        nonlocal candidates
-        candidates += 1
         artifacts.append(
             {
                 "id": id,
@@ -359,9 +360,8 @@ def build_knowledge(
 
     for commit in commits:
         title = commit["message"].split("\n", 1)[0]
-        found = mentions(commit["message"])
-        if not found:
-            continue
+        found = mentions(commit["message"], ab)
+        referencing += bool(found)
         id = f"COMMIT:{repo}@{commit['sha'][:7]}"
         change(
             id,
@@ -373,14 +373,13 @@ def build_knowledge(
         refs += [{"src": id, "token": t, "where": f"commit message: {title[:200]}"} for t in found]
     for pull in pulls:
         found = [
-            *((t, f"PR title: {pull['title'][:200]}") for t in mentions(pull["title"])),
-            *((t, "PR body") for t in mentions(pull.get("body"))),
-            *((t, f"branch name: {pull['head']}") for t in mentions(pull.get("head"))),
+            *((t, f"PR title: {pull['title'][:200]}") for t in mentions(pull["title"], ab)),
+            *((t, "PR body") for t in mentions(pull.get("body"), ab)),
+            *((t, f"branch name: {pull['head']}") for t in mentions(pull.get("head"), ab)),
         ]
-        if not found:
-            continue
         id = f"PR:{repo}#{pull['number']}"
         if pull["state"] == "merged":
+            referencing += bool(found)
             change(
                 id,
                 pull["title"],
@@ -410,17 +409,21 @@ def build_knowledge(
             "files_read": len(files),
             "code_files": len(code),
             "docs": sum(a["type"] in ("adr", "document_section") for a in artifacts),
-            "code_changes": candidates,
+            "commits": len(commits),
+            "pulls": len(pulls),
+            "code_changes": referencing,
             "chunks": len(chunks),
         },
     }
 
 
-def resolve_links(knowledge: dict, requirements: list[dict]) -> dict:
+def resolve_links(knowledge: dict, requirements: list[dict], single_repo: bool = True) -> dict:
     """Keep references that name a project requirement; report the rest.
 
     A plain ID matches a requirement's artifact ID; AB#<n> matches an Azure DevOps work item
-    number. Commits and PRs that link nothing are dropped so they never show as orphans."""
+    number; a GitHub link recorded on the work item matches a commit SHA, or a PR number when
+    the project reads one repository only (Azure DevOps names the repo by an internal ID).
+    Commits and PRs that link nothing are dropped so they never show as orphans."""
     by_id = {r["id"]: r["id"] for r in requirements}
     by_number = {
         r["source"]["native_id"]: r["id"] for r in requirements if r["source"]["system"] == "ado"
@@ -458,6 +461,30 @@ def resolve_links(knowledge: dict, requirements: list[dict]) -> dict:
                     "evidence": ref["where"],
                 },
             )
+    changes = [a for a in knowledge["artifacts"] if a["type"] == "code_change"]
+    targets = {
+        "commit": {a["attributes"]["sha"]: a["id"] for a in changes if "sha" in a["attributes"]},
+        "pull": {
+            str(a["attributes"]["number"]): a["id"]
+            for a in changes
+            if single_repo and "number" in a["attributes"]
+        },
+    }
+    for requirement in requirements:
+        for link in requirement["attributes"].get("github_links", []):
+            src = targets.get(link["kind"], {}).get(str(link["ref"]).lower())
+            if src:
+                links.setdefault(
+                    (src, requirement["id"]),
+                    {
+                        "src": src,
+                        "dst": requirement["id"],
+                        "type": "implements",
+                        "origin": "explicit",
+                        "confidence": None,
+                        "evidence": f"Azure DevOps link on {requirement['id']}",
+                    },
+                )
     linked = {src for src, _ in links}
     artifacts = [
         a for a in knowledge["artifacts"] if a["type"] != "code_change" or a["id"] in linked

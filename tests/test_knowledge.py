@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from dhf.ingest.knowledge import blob_sha, build_knowledge, resolve_links, unpack
 
+from dhf.ingest.knowledge import blob_sha, build_knowledge, resolve_links, unpack
 from dhf.models.evidence import validate_graph
 from dhf.trace import rtm
 from dhf.workspace.insights import requirement_trace
@@ -221,7 +221,8 @@ def test_negative_cases_never_link() -> None:
     resolved = resolve_links(built, REQUIREMENTS)
     ids = {a["id"] for a in built["artifacts"]}
     assert "SRS-099" not in str(resolved)  # the string literal
-    assert "COMMIT:kestrel-dev/pump@c2bbbbb" not in ids  # AB# only inside a URL
+    c2 = "COMMIT:kestrel-dev/pump@c2bbbbb"  # AB# only inside a URL
+    assert c2 in ids and not any(e["src"] == c2 for e in resolved["links"])
     assert [u["token"] for u in resolved["unknown"]] == ["AB#4040"]
     assert {(n["pr"], n["requirement"]) for n in resolved["not_merged"]} == {
         (8, "SRS-012"),
@@ -231,7 +232,7 @@ def test_negative_cases_never_link() -> None:
     kept = {a["id"] for a in resolved["artifacts"]}
     assert "COMMIT:kestrel-dev/pump@c3ccccc" in ids  # it names a work item ...
     assert "COMMIT:kestrel-dev/pump@c3ccccc" not in kept  # ... outside the project: no orphan
-    assert "CODE:kestrel-dev/pump/README.md" not in kept and len(kept) == len(ids) - 1
+    assert c2 not in kept and len(kept) == len(ids) - 2
     assert not any(a["attributes"].get("synthetic") for a in built["artifacts"])
 
 
@@ -279,4 +280,20 @@ def test_code_and_docs_become_cited_evidence_and_chunks() -> None:
     chunk = next(c for c in built["chunks"] if "def latched" in c["text"])
     assert chunk["artifact"] == latch["id"] and chunk["id"] == latch["id"] + "#L" + chunk["lines"]
     report = built["report"]
-    assert report["files_read"] == 5 and report["code_changes"] == 3
+    assert report["files_read"] == 5 and report["code_changes"] == 3  # c1, c3 and PR 7 name IDs
+    assert (report["commits"], report["pulls"]) == (3, 3)
+
+
+def test_azure_devops_github_links_are_kept() -> None:
+    linked = [dict(r, attributes=dict(r["attributes"])) for r in REQUIREMENTS]
+    by_id = {r["id"]: r for r in linked}
+    by_id["SRS-030"]["attributes"]["github_links"] = [{"kind": "commit", "ref": COMMITS[1]["sha"]}]
+    by_id["SRS-005"]["attributes"]["github_links"] = [{"kind": "pull", "ref": "7"}]
+    found = {
+        (e["src"], e["dst"]): e["evidence"] for e in resolve_links(knowledge(), linked)["links"]
+    }
+    assert found[("COMMIT:kestrel-dev/pump@c2bbbbb", "SRS-030")] == "Azure DevOps link on SRS-030"
+    assert ("PR:kestrel-dev/pump#7", "SRS-005") in found
+    # A PR number alone is ambiguous once a project reads several repositories.
+    several = resolve_links(knowledge(), linked, single_repo=False)["links"]
+    assert ("PR:kestrel-dev/pump#7", "SRS-005") not in {(e["src"], e["dst"]) for e in several}

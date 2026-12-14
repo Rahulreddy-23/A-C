@@ -17,7 +17,8 @@ def text_mode(call: ast.Call) -> str | None:
     if name in ("run", "check_output", "Popen"):
         text = keywords.get("text") or keywords.get("universal_newlines")
         return "r" if isinstance(text, ast.Constant) and text.value else None
-    if name != "open" or getattr(getattr(func, "value", None), "id", "") in ("webbrowser", "os"):
+    binary_opens = ("webbrowser", "os", "tarfile")  # these open() calls take no text mode
+    if name != "open" or getattr(getattr(func, "value", None), "id", "") in binary_opens:
         return None
     args = call.args[1:] if isinstance(func, ast.Name) else call.args
     given = keywords.get("mode", args[0] if args else None)

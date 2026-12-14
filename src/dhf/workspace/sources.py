@@ -64,6 +64,27 @@ class GitHubTokenInput(BaseModel):
         }
 
 
+class RepoInput(BaseModel):
+    """A GitHub repository to read: owner/name (a pasted URL is fine), branch, include paths."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    repo: str = Field(min_length=1, max_length=250)
+    branch: str = Field(default="", max_length=250)
+    paths: list[str] = Field(default_factory=list, max_length=20)
+
+    def validated(self) -> dict:
+        repo = re.sub(r"^https?://[^/]+/", "", self.repo).strip("/").removesuffix(".git")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or ".." in repo:
+            raise WorkspaceError(400, "Name the repository as owner/name, like kestrel-dev/pump.")
+        if self.branch and (not re.fullmatch(r"[\w./-]+", self.branch) or ".." in self.branch):
+            raise WorkspaceError(400, "Use a branch name of letters, digits, '.', '_', '-' or '/'.")
+        paths = [p.strip().strip("/") for p in self.paths if p.strip().strip("/")]
+        if any(not re.fullmatch(r"[\w./ -]+", p) or ".." in p.split("/") for p in paths):
+            raise WorkspaceError(400, "Use folder paths inside the repository, like src/pump.")
+        return {"repo": repo, "branch": self.branch, "paths": paths}
+
+
 class ConnectionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

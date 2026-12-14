@@ -2,16 +2,19 @@
 
 import hashlib
 import json
+import re
 import sqlite3
+import tarfile
 import threading
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+import yaml
 from cryptography.fernet import Fernet, InvalidToken
 
 from dhf.config import setting
@@ -20,6 +23,7 @@ from dhf.generate.support import support_comments
 from dhf.graph import Store, diff_graph
 from dhf.impact import impact, regenerate
 from dhf.ingest.github import GitHubError, GitHubReader, token_type
+from dhf.ingest.knowledge import build_knowledge, mentions, resolve_links, unpack
 from dhf.llm import LLM, canonical
 from dhf.models.evidence import validate_graph
 from dhf.render import paragraph_diff, render_docx
@@ -38,6 +42,7 @@ from dhf.workspace.sources import (
     ConnectionInput,
     GitHubTokenInput,
     ProjectInput,
+    RepoInput,
     WorkspaceADO,
     WorkspaceError,
     now,
@@ -110,7 +115,29 @@ CREATE TABLE IF NOT EXISTS github_audit (
     id INTEGER PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
     slot TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS github_repos (
+    project_id TEXT NOT NULL REFERENCES projects(id), repo TEXT NOT NULL,
+    branch TEXT NOT NULL, paths TEXT NOT NULL, added_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, repo)
+);
+CREATE TABLE IF NOT EXISTS knowledge_fetches (
+    project_id TEXT NOT NULL REFERENCES projects(id), repo TEXT NOT NULL,
+    branch TEXT NOT NULL, sha TEXT NOT NULL, fetched_at TEXT NOT NULL,
+    knowledge TEXT NOT NULL, report TEXT NOT NULL, PRIMARY KEY (project_id, repo)
+);
 """
+INDEX = """CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(
+    chunk_id UNINDEXED, artifact UNINDEXED, repo UNINDEXED, lines UNINDEXED, text,
+    tokenize='porter unicode61')"""
+CODE_CLASSES = ("implements:code_file", "implements:code_change")
+
+
+def knowledge_mapping() -> dict:
+    """How repositories become evidence: specs/github_mapping.yaml (data, not code)."""
+    path = Path(setting("APP_GITHUB_MAPPING", "specs/github_mapping.yaml"))
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
 CONNECTION_FIELDS = (
     "document_type",
     "org_url",
@@ -142,6 +169,7 @@ class Workspace:
         # One writer per project's drafts: reviews never interleave with a redraft.
         self.edit = threading.Lock()
         self.graphs: dict[str, tuple[tuple, dict]] = {}
+        self.knowledge_cache: dict[tuple[str, str], dict] = {}
 
     @contextmanager
     def database(self) -> Iterator[sqlite3.Connection]:
@@ -477,6 +505,195 @@ class Workspace:
                 raise WorkspaceError(404, "No token is saved there.")
             self.log_github(db, slot, actor, "removed")
 
+    # Repositories: read with the repositories token, GET only, pinned to one commit.
+    def effective_github_row(self, db: sqlite3.Connection, slot: str) -> sqlite3.Row | None:
+        row = self.github_row(db, slot)
+        if row is not None and row["same_as_copilot"]:
+            row = self.github_row(db, "copilot")  # a reused token goes to its own API only
+        return row
+
+    def add_repo(self, actor: str, change: RepoInput) -> dict:
+        self.require_member(actor)
+        values = change.validated()
+        with self.database() as db:
+            db.execute(
+                """INSERT INTO github_repos(project_id, repo, branch, paths, added_at)
+                   VALUES (?,?,?,?,?) ON CONFLICT(project_id, repo) DO UPDATE SET
+                   branch=excluded.branch, paths=excluded.paths""",
+                (
+                    self.project_id,
+                    values["repo"],
+                    values["branch"],
+                    json.dumps(values["paths"]),
+                    now(),
+                ),
+            )
+        return values
+
+    def remove_repo(self, actor: str, repo: str) -> None:
+        self.require_member(actor)
+        with self.database() as db:
+            gone = db.execute(
+                "DELETE FROM github_repos WHERE project_id=? AND repo=?", (self.project_id, repo)
+            ).rowcount
+            db.execute(
+                "DELETE FROM knowledge_fetches WHERE project_id=? AND repo=?",
+                (self.project_id, repo),
+            )
+        if not gone:
+            raise WorkspaceError(404, "That repository is not in this project.")
+        with self.index() as index:
+            index.execute("DELETE FROM chunks WHERE repo=?", (repo,))
+        self.graphs.clear()
+
+    @contextmanager
+    def index(self) -> Iterator[sqlite3.Connection]:
+        """Search chunks of repository code and docs (SQLite FTS5), apart from the evidence."""
+        with closing(sqlite3.connect(self.root / "knowledge.sqlite")) as db, db:
+            db.execute(INDEX)
+            yield db
+
+    def fetch_repo(self, actor: str, repo: str) -> dict:
+        """Read one repository at its branch head: files, commits, PRs; GET only."""
+        self.require_member(actor)
+        with self.database() as db:
+            row = db.execute(
+                "SELECT * FROM github_repos WHERE project_id=? AND repo=?", (self.project_id, repo)
+            ).fetchone()
+            source = self.effective_github_row(db, "repositories")
+            secrets = [self.credential(r) for r in self.connections(db)]
+        if row is None:
+            raise WorkspaceError(404, "Add the repository first.")
+        token = self.github_token("repositories")
+        if token is None or source is None:
+            raise WorkspaceError(400, "Save the repositories token first.", "Open GitHub")
+        secrets += [token, self.github_token("copilot")]
+        mapping = knowledge_mapping()
+        ab = re.compile(mapping["ab_pattern"])
+        since = datetime.now(UTC) - timedelta(days=mapping["commits_since_days"])
+        reader = GitHubReader(source["api_url"], token, timeout=60)
+        try:
+            info = reader.repository(repo)
+            name, branch = info["full_name"], row["branch"] or info["default_branch"]
+            sha = reader.head(name, branch)
+            archive = reader.tarball(name, sha, mapping["max_tarball_bytes"])
+            commits, commits_cut = reader.commits(
+                name, sha, since.strftime("%Y-%m-%dT%H:%M:%SZ"), mapping["max_commits"]
+            )
+            pulls, pulls_cut = reader.pulls(name, mapping["max_pulls"])
+            # Changed files only where a commit or merged PR names an ID: bounded API use.
+            for commit in commits:
+                named = mentions(commit["message"], ab)
+                commit["files"] = reader.commit_files(name, commit["sha"]) if named else []
+            for pull in pulls:
+                text = " ".join((pull["title"], pull["body"], pull["head"]))
+                named = pull["state"] == "merged" and mentions(text, ab)
+                pull["files"] = reader.pull_files(name, pull["number"]) if named else []
+        except GitHubError as error:
+            if error.action == "Authorize SSO":
+                self.record_github_check(actor, "repositories", {"sso": "required"}, "sso")
+            raise WorkspaceError(error.status, str(error), error.action, error.url) from None
+        finally:
+            reader.close()
+        try:
+            files, skipped = unpack(archive, mapping, json.loads(row["paths"]))
+        except ValueError as error:
+            raise WorkspaceError(413, str(error)) from None
+        except tarfile.TarError:
+            raise WorkspaceError(502, "GitHub sent an archive that could not be read.") from None
+        redactor = SecretRedactor([s for s in secrets if s])
+        for file in files.values():
+            file["text"] = redactor.text(file["text"])
+        for commit in commits:
+            commit["message"] = redactor.text(commit["message"])
+        for pull in pulls:
+            pull["title"], pull["body"] = redactor.text(pull["title"]), redactor.text(pull["body"])
+        web = info["html_url"].removesuffix("/" + name)
+        at = now()
+        knowledge = build_knowledge(name, web, sha, branch, files, commits, pulls, mapping, at)
+        chunks = knowledge.pop("chunks")
+        caps = [
+            f"Read the newest {mapping['max_commits']} commits only." if commits_cut else "",
+            f"Read the newest {mapping['max_pulls']} pull requests only." if pulls_cut else "",
+            f"Read the first {mapping['max_files']} files only." if "max_files" in skipped else "",
+        ]
+        report = {
+            **knowledge["report"],
+            "skipped": skipped,
+            "caps": [cap for cap in caps if cap],
+            "rate_remaining": reader.remaining,
+            "redactions": redactor.count,
+            "since": since.date().isoformat(),
+        }
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if name != repo:  # GitHub's own spelling of owner/name becomes the key
+                db.execute(
+                    "UPDATE github_repos SET repo=? WHERE project_id=? AND repo=?",
+                    (name, self.project_id, repo),
+                )
+            db.execute(
+                """INSERT OR REPLACE INTO knowledge_fetches
+                   (project_id, repo, branch, sha, fetched_at, knowledge, report)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (self.project_id, name, branch, sha, at, canonical(knowledge), json.dumps(report)),
+            )
+        with self.index() as index:
+            index.execute("DELETE FROM chunks WHERE repo IN (?, ?)", (repo, name))
+            index.executemany(
+                "INSERT INTO chunks(chunk_id, artifact, repo, lines, text) VALUES (?,?,?,?,?)",
+                [(c["id"], c["artifact"], name, c["lines"], c["text"]) for c in chunks],
+            )
+        self.graphs.clear()
+        self.record_github_check(actor, "repositories", {"sso": "ok"}, "fetched")
+        return next(r for r in self.repos(actor) if r["repo"] == name)
+
+    def repos(self, actor: str) -> list[dict]:
+        """Each repository with its pinned commit, fetch report and what it links today."""
+        self.require_member(actor)
+        with self.database() as db:
+            rows = db.execute(
+                """SELECT r.repo, r.branch, r.paths, r.added_at, f.branch AS read_branch, f.sha,
+                   f.fetched_at, f.report FROM github_repos r LEFT JOIN knowledge_fetches f
+                   ON f.project_id=r.project_id AND f.repo=r.repo
+                   WHERE r.project_id=? ORDER BY r.repo""",
+                (self.project_id,),
+            ).fetchall()
+        graph = self.project_graph(actor) if any(r["sha"] for r in rows) else EMPTY_GRAPH
+        requirements = [a for a in graph["artifacts"] if a["type"] in REQUIREMENT_TYPES]
+        fetched = sum(bool(r["sha"]) for r in rows)
+        views = []
+        for row in rows:
+            view = {
+                "repo": row["repo"],
+                "branch": row["branch"],
+                "paths": json.loads(row["paths"]),
+                "added_at": row["added_at"],
+                "fetched": None,
+                "sha": row["sha"],
+            }
+            if row["sha"]:
+                found = resolve_links(
+                    self.knowledge(row["repo"], row["fetched_at"]), requirements, fetched == 1
+                )
+                implements = [e for e in found["links"] if e["type"] == "implements"]
+                tokens: dict[str, dict] = {}
+                for ref in found["unknown"]:
+                    tokens.setdefault(ref["token"], ref)
+                view |= {
+                    "fetched": {"branch": row["read_branch"], "at": row["fetched_at"]},
+                    "report": json.loads(row["report"]),
+                    "links": len(implements),
+                    "linked_files": len(
+                        {e["src"] for e in implements if e["src"].startswith("CODE:")}
+                    ),
+                    "unknown": sorted(tokens.values(), key=lambda r: r["token"])[:50],
+                    "unknown_total": len(tokens),
+                    "not_merged": found["not_merged"][:50],
+                }
+            views.append(view)
+        return views
+
     def remove_pat(self, actor: str, cid: str) -> dict:
         self.require_member(actor)
         at = now()
@@ -688,8 +905,13 @@ class Workspace:
                 "ORDER BY uploaded_at",
                 (self.project_id, doc),
             ).fetchall()
-        # Extraction is the slow part; reuse it until the snapshot or an upload changes.
-        key = (snapshot["id"] if snapshot else None, *((r["id"], r["digest"]) for r in uploads))
+            fetches = self.fetches(db)
+        # Extraction is the slow part; reuse it until the snapshot, an upload or a repo changes.
+        key = (
+            snapshot["id"] if snapshot else None,
+            *((r["id"], r["digest"]) for r in uploads),
+            *((r["repo"], r["fetched_at"]) for r in fetches),
+        )
         cached = self.graphs.get(doc)
         if cached and cached[0] == key:
             return cached[1]
@@ -697,8 +919,50 @@ class Workspace:
         graph = uploaded_evidence(
             [{**dict(row), "blocks": json.loads(row["blocks"])} for row in uploads], azure
         )
+        if fetches:
+            graph = self.with_knowledge(graph, fetches)
         self.graphs[doc] = (key, graph)
         return graph
+
+    def fetches(self, db: sqlite3.Connection) -> list[sqlite3.Row]:
+        return db.execute(
+            "SELECT repo, fetched_at FROM knowledge_fetches WHERE project_id=? ORDER BY repo",
+            (self.project_id,),
+        ).fetchall()
+
+    def knowledge(self, repo: str, fetched_at: str) -> dict:
+        """A repository's stored extraction, parsed once per fetch."""
+        if (repo, fetched_at) not in self.knowledge_cache:
+            with self.database() as db:
+                row = db.execute(
+                    "SELECT knowledge FROM knowledge_fetches WHERE project_id=? AND repo=?",
+                    (self.project_id, repo),
+                ).fetchone()
+            self.knowledge_cache = {(repo, fetched_at): json.loads(row["knowledge"])} | {
+                k: v for k, v in self.knowledge_cache.items() if k[0] != repo
+            }
+        return self.knowledge_cache[(repo, fetched_at)]
+
+    def with_knowledge(self, graph: dict, fetches: list) -> dict:
+        """Add the read repositories, linked to this graph's requirements now (ADR-053), so
+        requirements fetched after the code still get their links."""
+        artifacts = []
+        for item in graph["artifacts"]:
+            classes = item["attributes"].get("link_classes")
+            if item["type"] in REQUIREMENT_TYPES and classes is not None:
+                # Code is now readable for this requirement: an absent link is a real gap.
+                classes = sorted({*classes, *CODE_CLASSES})
+                item = {**item, "attributes": {**item["attributes"], "link_classes": classes}}
+            artifacts.append({k: v for k, v in item.items() if k != "content_hash"})
+        requirements = [a for a in artifacts if a["type"] in REQUIREMENT_TYPES]
+        links = list(graph["links"])
+        for row in fetches:
+            found = resolve_links(
+                self.knowledge(row["repo"], row["fetched_at"]), requirements, len(fetches) == 1
+            )
+            artifacts += found["artifacts"]
+            links += found["links"]
+        return validate_graph({"artifacts": artifacts, "links": links})
 
     def save_evidence(self, actor: str, doc: str) -> dict:
         graph = self.graph(actor, doc)

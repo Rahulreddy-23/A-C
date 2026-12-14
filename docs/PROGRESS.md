@@ -708,3 +708,31 @@ Deviations: `Frontend Proj/` (an untracked reference app) is excluded from local
 
 Known issues: none new. Pending live verification: Check Copilot against a real Copilot account in the workspace (the allowance call itself was verified live from the command line).
 
+### GitHub knowledge base and code trace graph — 2026-12-15
+
+The second of three PRs (ADR-053). The repository token now reads repositories into cited evidence, and Traceability opens on a graph that includes code.
+
+- **Read a repository:** GitHub → Repositories → add `owner/name` (optional branch and folders) → **Read now**. The report lists files read, doc sections, commits, pull requests, links made, skipped files by reason, caps reached, secrets removed and GitHub's remaining rate limit, with the unknown IDs and unmerged pull requests underneath.
+- **Explicit links only:** `Implements: <ID>` comments, `AB#<n>` in commit messages, merged pull requests and branch names, and GitHub commit links on Azure DevOps items. Links resolve against the project's requirements when the graph is built.
+- **AI context:** SAD and SDD structure and behaviour sections get linked code first, then search matches, as cited evidence.
+- **Graph:** one artifact and what traces to it, by kind, with Direct links or the whole trace chain, search, and an inspector showing the source, revision, excerpt and the evidence for each link. The SSO row on the token card now reports the last repository read.
+
+Acceptance evidence:
+
+```text
+uv run pytest -q  →  240 passed in 180.25s (0:03:00)
+uv run ruff check --extend-exclude='Frontend Proj' .  →  All checks passed!
+uv run ruff format --check --extend-exclude='Frontend Proj' .  →  153 files already formatted
+uv run pytest -q tests/test_knowledge.py -k precision  →  1 passed (precision and recall 1.0 on the fictional fixture repository)
+```
+
+Browser checks (synthetic Kestrel project, scratch copy, GitHub mocked, no network; 1440 × 900 light and dark, and 760 px):
+- **Repository read:** 6 files read, 9 links to requirements, 2 unknown IDs; the card showed `main at c0ffee0`, skipped files by reason (2 not source, 1 binary, 1 vendored, 1 too large), 1 secret removed and the rate limit. The SSO row read "A repository read with this token worked."
+- **Graph:** searching a requirement showed it with its source file and the commit linked through the Azure DevOps ArtifactLink; the inspector gave each link's evidence (`kestrel/alarm_latch.py:2: # Implements: AB#1012, AB#1013` and "Azure DevOps link on ADO-1013").
+- **Scale:** the graph payload for 4,600 synthetic artifacts built in 0.26 s; the page draws at most 120 cards around one artifact.
+- Impeccable detector: no findings on `styles.css` and `app.js`.
+
+Deviations: the graph uses fixed columns by kind with native scrolling instead of the evidence explorer's layered layout and zoom; the full explorer remains under **Open evidence explorer**.
+
+Known issues: code the authors did not tag does not link; suggested links arrive with the AI questions in the next PR. Pending live verification: reading a real GitHub repository with a real token (tests use mocked GitHub only).
+

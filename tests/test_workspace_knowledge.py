@@ -11,9 +11,16 @@ from cryptography.fernet import Fernet
 from test_knowledge import COMMITS, FILES, PULLS, SHA, tarball
 from test_workspace import WIT, client_for, connection_input, item, login
 
+from dhf.generate.knowledge import KNOWLEDGE_PARAM
 from dhf.workspace import Workspace, knowledge_mapping
 from dhf.workspace.insights import requirement_trace
-from dhf.workspace.sources import ConnectionInput, GitHubTokenInput, RepoInput, WorkspaceError
+from dhf.workspace.sources import (
+    ConnectionInput,
+    GitHubTokenInput,
+    ProjectInput,
+    RepoInput,
+    WorkspaceError,
+)
 
 server, key = test_workspace.server, test_workspace.key  # shared fixtures
 TOKEN = "github_pat_KNOWLEDGE0000abcd"
@@ -200,3 +207,36 @@ def test_repo_routes_never_return_tokens(server) -> None:
         assert client.delete(f"{api}/github/repos/{REPO}").status_code == 200
         assert client.get(api + "/github/repos").json()["repos"] == []
     assert "KNOWLEDGE0000" not in added.text + fetched.text + json.dumps(listed) + graph.text
+
+
+def test_drafts_and_redrafts_get_code_context(workspace, monkeypatch) -> None:
+    workspace.add_repo("owner", RepoInput(repo=REPO))
+    with respx.mock() as wire:
+        github(wire)
+        workspace.fetch_repo("owner", REPO)
+        requirements(workspace, wire)
+    workspace.save_details("owner", ProjectInput(name="Pump", release="1.1"))
+    seen: list[dict] = []
+
+    def generate(doc, graph, params, provider, out, llm):
+        seen.append(params)
+        return {"manifest": {"doc_version": 1}, "markdown": ""}
+
+    def regenerate(graph, manifest, markdown, report, out, llm):
+        seen.append(manifest["params"])
+        return {"manifest": {"doc_version": 2}}
+
+    monkeypatch.setattr("dhf.workspace.generate_document", generate)
+    monkeypatch.setattr("dhf.workspace.regenerate", regenerate)
+    workspace.draft("owner", "sad", "mock")
+    stale = {"sections": [{"id": "purpose", "status": "stale"}]}
+    monkeypatch.setattr("dhf.workspace.impact", lambda graph, manifest: stale)
+    monkeypatch.setattr(
+        Workspace, "manifest", lambda self, doc: {"params": {"release": "1.1"}, "doc_version": 1}
+    )
+    drafts = workspace.drafts_dir("sad")
+    drafts.mkdir(parents=True, exist_ok=True)
+    (drafts / "sad.md").write_text("# SAD\n", encoding="utf-8", newline="\n")
+    workspace.draft("owner", "sad", "mock")
+    index = str(workspace.root / "knowledge.sqlite")
+    assert [p.get(KNOWLEDGE_PARAM) for p in seen] == [index, index]

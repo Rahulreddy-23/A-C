@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import ValidationError
 
 from dhf.config import setting
+from dhf.generate.knowledge import KNOWLEDGE_PARAM, knowledge_evidence
 from dhf.generate.validator import ID_PATTERN, validate_claims
 from dhf.graph.queries import fingerprint, prompt_pack, query
 from dhf.llm import LLM, BudgetExceeded, canonical
@@ -413,19 +414,27 @@ def finish_section(
 
 
 def section_pack(section: dict, graph: dict, params: dict) -> dict:
-    return (
-        query(
-            graph,
-            section["query"],
-            {
-                **params,
-                **section.get("query_params", {}),
-                **({"entity": section["entity"]} if "entity" in section else {}),
-            },
-        )
-        if section["mode"] != "human"
-        else {"facts": {}, "evidence": []}
+    if section["mode"] == "human":
+        return {"facts": {}, "evidence": []}
+    index = params.get(KNOWLEDGE_PARAM)
+    params = {k: v for k, v in params.items() if k != KNOWLEDGE_PARAM}
+    pack = query(
+        graph,
+        section["query"],
+        {
+            **params,
+            **section.get("query_params", {}),
+            **({"entity": section["entity"]} if "entity" in section else {}),
+        },
     )
+    if index and section["mode"] == "ai":  # opted-in sections also get repository code
+        known = {a["id"] for a in pack["evidence"]}
+        found = knowledge_evidence(section, pack, graph, index)
+        pack = {
+            **pack,
+            "evidence": [*pack["evidence"], *(a for a in found if a["id"] not in known)],
+        }
+    return pack
 
 
 def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
@@ -541,7 +550,7 @@ def assemble(spec: dict, graph: dict, params: dict, sections: list[dict], contex
             }
             for a in graph["artifacts"]
         ],
-        "params": params,
+        "params": {k: v for k, v in params.items() if k != KNOWLEDGE_PARAM},  # no local path
         "sections": sections,
         "component_set": sorted(
             {

@@ -9,6 +9,9 @@ sections:
 - id: conventions
   title: Design conventions
   mode: ai
+  knowledge:  # repository code as cited context (ADR-053)
+    code: true
+    max_chunks: 8
   query: runtime_view
   prompt: design.conventions@2
   allowed_kinds:
@@ -43,6 +46,9 @@ sections:
 - id: purpose
   title: Purpose
   mode: ai
+  knowledge:  # repository code as cited context (ADR-053)
+    code: true
+    max_chunks: 8
   query: unit_purpose
   prompt: design.unit_purpose@2
   allowed_kinds:
@@ -66,6 +72,9 @@ sections:
 - id: behavior
   title: Behavior and algorithm
   mode: ai
+  knowledge:  # repository code as cited context (ADR-053)
+    code: true
+    max_chunks: 8
   query: unit_behavior
   prompt: design.unit_behavior@2
   allowed_kinds:
@@ -91,6 +100,9 @@ sections:
 - id: errors
   title: Error handling
   mode: ai
+  knowledge:  # repository code as cited context (ADR-053)
+    code: true
+    max_chunks: 8
   query: unit_errors
   prompt: design.unit_errors@2
   allowed_kinds:

@@ -20,6 +20,10 @@ URL = re.compile(r"(?:https?://|www\.)\S+")
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 MAX_BODY = 6000
 MAX_CHUNK = 6000
+# Search chunks live in their own SQLite FTS5 file beside the workspace, not in the evidence.
+INDEX = """CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(
+    chunk_id UNINDEXED, artifact UNINDEXED, repo UNINDEXED, lines UNINDEXED, text,
+    tokenize='porter unicode61')"""
 
 
 def mentions(text: str | None, pattern: re.Pattern) -> list[str]:

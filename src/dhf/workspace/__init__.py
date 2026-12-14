@@ -19,11 +19,12 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from dhf.config import setting
 from dhf.generate import generate_document
+from dhf.generate.knowledge import KNOWLEDGE_PARAM
 from dhf.generate.support import support_comments
 from dhf.graph import Store, diff_graph
 from dhf.impact import impact, regenerate
 from dhf.ingest.github import GitHubError, GitHubReader, token_type
-from dhf.ingest.knowledge import build_knowledge, mentions, resolve_links, unpack
+from dhf.ingest.knowledge import INDEX, build_knowledge, mentions, resolve_links, unpack
 from dhf.llm import LLM, canonical
 from dhf.models.evidence import validate_graph
 from dhf.render import paragraph_diff, render_docx
@@ -126,9 +127,6 @@ CREATE TABLE IF NOT EXISTS knowledge_fetches (
     knowledge TEXT NOT NULL, report TEXT NOT NULL, PRIMARY KEY (project_id, repo)
 );
 """
-INDEX = """CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(
-    chunk_id UNINDEXED, artifact UNINDEXED, repo UNINDEXED, lines UNINDEXED, text,
-    tokenize='porter unicode61')"""
 CODE_CLASSES = ("implements:code_file", "implements:code_change")
 
 
@@ -924,6 +922,12 @@ class Workspace:
         self.graphs[doc] = (key, graph)
         return graph
 
+    def knowledge_params(self) -> dict:
+        """Where opted-in sections search repository code; stripped from every manifest."""
+        with self.database() as db:
+            fetched = bool(self.fetches(db))
+        return {KNOWLEDGE_PARAM: str(self.root / "knowledge.sqlite")} if fetched else {}
+
     def fetches(self, db: sqlite3.Connection) -> list[sqlite3.Row]:
         return db.execute(
             "SELECT repo, fetched_at FROM knowledge_fetches WHERE project_id=? ORDER BY repo",
@@ -1072,7 +1076,7 @@ class Workspace:
             previous = out / f"{doc}.previous.md"
             if manifest is None or fresh or manifest["params"].get("release") != release:
                 old = (out / f"{doc}.md").read_text(encoding="utf-8") if manifest else ""
-                params = {"release": release}
+                params = {"release": release, **self.knowledge_params()}
                 result = generate_document(doc, graph, params, provider, out=out, llm=llm)
                 if manifest is None:
                     return {"updated": True, "version": 1, "stale": [], "redrafted": False}
@@ -1090,7 +1094,8 @@ class Workspace:
                 return {"updated": False, "version": version, "stale": [], "redrafted": False}
             # Later review edits re-render Word against this version, keeping the redline.
             previous.write_text(markdown, encoding="utf-8", newline="\n")
-            result = regenerate(graph, manifest, markdown, report, out, llm)
+            with_code = {**manifest, "params": {**manifest["params"], **self.knowledge_params()}}
+            result = regenerate(graph, with_code, markdown, report, out, llm)
             version = result["manifest"]["doc_version"]
             return {"updated": True, "version": version, "stale": stale, "redrafted": False}
 

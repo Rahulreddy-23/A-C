@@ -1,14 +1,20 @@
 """GitHub knowledge base: code_file evidence, explicit located links, search chunks."""
 
 import io
+import json
 import re
+import sqlite3
 import tarfile
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 import yaml
 
-from dhf.ingest.knowledge import blob_sha, build_knowledge, resolve_links, unpack
+from dhf.generate import section_pack
+from dhf.generate.knowledge import KNOWLEDGE_PARAM, knowledge_evidence
+from dhf.generate.validator import validate_claims
+from dhf.ingest.knowledge import INDEX, blob_sha, build_knowledge, resolve_links, unpack
 from dhf.models.evidence import validate_graph
 from dhf.trace import rtm
 from dhf.workspace.insights import requirement_trace
@@ -297,3 +303,72 @@ def test_azure_devops_github_links_are_kept() -> None:
     # A PR number alone is ambiguous once a project reads several repositories.
     several = resolve_links(knowledge(), linked, single_repo=False)["links"]
     assert ("PR:kestrel-dev/pump#7", "SRS-005") not in {(e["src"], e["dst"]) for e in several}
+
+
+# --- code as cited AI context ------------------------------------------------------------------
+
+
+def indexed(tmp_path: Path) -> tuple[dict, str]:
+    """The fixture repo as the workspace holds it: a project graph and a search index."""
+    built = knowledge()
+    resolved = resolve_links(built, REQUIREMENTS)
+    graph = validate_graph(
+        {"artifacts": [*REQUIREMENTS, *resolved["artifacts"]], "links": resolved["links"]}
+    )
+    path = str(tmp_path / "knowledge.sqlite")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(INDEX)
+        db.executemany(
+            "INSERT INTO chunks(chunk_id, artifact, repo, lines, text) VALUES (?,?,?,?,?)",
+            [(c["id"], c["artifact"], c["repo"], c["lines"], c["text"]) for c in built["chunks"]],
+        )
+    return graph, path
+
+
+SECTION = {
+    "id": "behavior",
+    "title": "Alarm latching",
+    "knowledge": {"code": True, "max_chunks": 4},
+}
+
+
+def test_linked_code_comes_before_search_hits(tmp_path) -> None:
+    graph, path = indexed(tmp_path)
+    pack = {"facts": {}, "evidence": [next(a for a in graph["artifacts"] if a["id"] == "SRS-012")]}
+    found = knowledge_evidence(SECTION, pack, graph, path)
+    first = found[0]
+    assert first["id"] == "CODE:kestrel-dev/pump/kestrel/alarm_latch.py"
+    assert first["attributes"]["context"] == "linked to SRS-012"
+    assert "def latched" in first["body"] and first["body"].startswith("Lines ")
+    assert first["source"]["revision"] == blob_sha(FILES["kestrel/alarm_latch.py"])  # pinned
+    later = [a["attributes"]["context"] for a in found[1:]]
+    assert later and all(c == "search match" for c in later)
+    assert len({a["id"] for a in found}) == len(found)  # one item per file, chunks merged
+    assert sum(a["body"].count("Lines ") for a in found) <= 4
+    assert knowledge_evidence({**SECTION, "knowledge": {}}, pack, graph, path) == []
+
+
+def test_claim_citing_code_file_validates(tmp_path) -> None:
+    graph, path = indexed(tmp_path)
+    requirement = next(a for a in graph["artifacts"] if a["id"] == "SRS-012")
+    found = knowledge_evidence(SECTION, {"facts": {}, "evidence": [requirement]}, graph, path)
+    pack = {"facts": {}, "evidence": [requirement, *found]}
+    code = "CODE:kestrel-dev/pump/kestrel/alarm_latch.py"
+    claims = {
+        "claims": [{"text": "Unsafe states stay latched.", "kind": "sourced", "citations": [code]}]
+    }
+    checked = validate_claims(claims, pack, ["sourced"])
+    assert [c["citations"] for c in checked["claims"]] == [[code]]
+    assert not checked["validation"]["rejected"]
+
+
+def test_section_pack_adds_code_only_when_opted_in_and_indexed(tmp_path) -> None:
+    graph, path = indexed(tmp_path)
+    section = {**SECTION, "mode": "ai", "query": "architectural_decisions"}
+    plain = section_pack(section, graph, {"release": "1"})
+    with_code = section_pack(section, graph, {"release": "1", KNOWLEDGE_PARAM: path})
+    added = {a["id"] for a in with_code["evidence"]} - {a["id"] for a in plain["evidence"]}
+    assert added and all(i.startswith(("CODE:", "DOC:")) for i in added)
+    assert path not in json.dumps(with_code)  # the index location never reaches a model
+    off = section_pack({**section, "knowledge": {}}, graph, {"release": "1", KNOWLEDGE_PARAM: path})
+    assert off == plain

@@ -125,13 +125,16 @@ h1{font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.25;text-wr
 input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea{width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--control);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit}
 input:not([type=checkbox]):not([type=radio]):not([type=file]):hover,select:hover,textarea:hover{border-color:var(--ink)}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--primary);outline-offset:0;border-color:var(--primary)}
-input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
+::placeholder{color:var(--muted);opacity:1}
 input:disabled,select:disabled{opacity:.6}
 textarea{min-height:76px;resize:vertical}
 input[type=checkbox],input[type=radio]{width:16px;height:16px;margin:0}
 label{font-weight:600}
 .field{display:flex;flex-direction:column;gap:5px;min-width:0}
 .field small,.help{color:var(--muted);font-size:12.5px;font-weight:400}
+.field .field-error{color:var(--bad);font-size:12.5px;font-weight:500}
+.field .field-error:empty{display:none}
+input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad)}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
 .fields .wide{grid-column:1/-1}
 .form{display:grid;gap:14px;max-width:760px}

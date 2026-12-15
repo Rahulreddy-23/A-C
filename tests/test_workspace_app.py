@@ -113,6 +113,7 @@ def test_workspace_page_routes_exist_and_load_nothing_external() -> None:
     assert not re.search(r"""(?:src|href|action)=["']?(?:https?:)?//""", page)
     for route in set(re.findall(r'href="#/([a-z]+)', page)):
         assert route + ":" in page  # each linked area has a page handler
+    assert "questions:" in page and 'id="q-pop"' in page and 'id="q-btn"' in page
     script = re.search(r"<script>(.*?)</script>", page, re.S)
     assert script and ".innerHTML" not in script[1]  # evidence text is always set as text
 

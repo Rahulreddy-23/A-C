@@ -27,7 +27,7 @@ const TYPES = {
   risk_control: 'Risk control', hazard: 'Hazard', defect: 'Defect', review: 'Review', action_item: 'Action item',
   adr: 'Architecture decision', soup: 'SOUP', document_section: 'Document section'
 };
-const ctx = {session: null, projects: [], pid: null, project: null};
+const ctx = {session: null, projects: [], pid: null, project: null, questions: null};
 let view = 0, busy = false, flash = null;
 
 function h(tag, props, ...children) {
@@ -62,6 +62,7 @@ const ICON = {
   github: 'M5 2.75v7M5 10.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5M11 2.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5M11 5.75c0 3.25-6 1.75-6 4.5',
   traceability: 'M4 4.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M12 9.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M4 14.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M5.5 4l5 3M5.5 12l5-3',
   review: 'M3 2.5h10v11H3zM5.5 8.2l1.8 1.8 3.2-3.5',
+  questions: 'M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12M6.2 6.2a1.8 1.8 0 0 1 3.5.6c0 1.2-1.7 1.5-1.7 2.4M8 11.6h.01',
   settings: 'M2.5 4.5h11M2.5 11.5h11M10.5 3v3M5.5 10v3',
   moon: 'M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z',
   sun: 'M8 5.25a2.75 2.75 0 1 0 0 5.5a2.75 2.75 0 1 0 0-5.5M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9',
@@ -143,8 +144,8 @@ async function act(button, fn, onError) {
 }
 
 /* shell */
-const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'settings'];
-const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', settings: 'Settings'};
+const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'questions', 'settings'];
+const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', questions: 'Questions', settings: 'Settings'};
 // Project pages carry their project in the address (#/p/<project>/<page>/<tab>), so Back,
 // bookmarks and shared links always open the same project.
 function route() {
@@ -182,6 +183,7 @@ function paintRail() {
     const d = ctx.project.details, profile = ctx.session.profile.documents;
     const docs = Object.fromEntries(ctx.project.documents.map(x => [x.type, compact(x)]));
     const open = Object.values(docs).reduce((n, x) => n + x.blockers, 0);
+    const qOpen = ctx.questions?.counts?.open || 0;
     $('rail').replaceChildren(
       h('a', {href: '#/projects', class: 'back'}, icon(BACK, 14), 'All projects'),
       h('div', {class: 'rail-project'}, h('strong', {text: d.name || ctx.pid}), h('span', {text: [d.product, d.release ? 'Release ' + d.release : 'No release set'].filter(Boolean).join(' · ')})),
@@ -199,6 +201,7 @@ function paintRail() {
       h('h2', {text: 'Work'}),
       navLink('traceability', 'Traceability', 'traceability'),
       navLink('review', 'Review', 'review', open ? h('span', {class: 'mark needs', title: plural(open, 'review blocker'), text: String(open)}) : null),
+      navLink('questions', 'Questions', 'questions', qOpen ? h('span', {class: 'mark needs', title: plural(qOpen, 'open question'), text: String(qOpen)}) : null),
       h('h2', {text: 'Project'}),
       navLink('settings', 'Settings', 'settings'));
   }
@@ -222,6 +225,9 @@ function paintTop() {
   $('data-class').className = 'class' + (p?.artifacts && !p.synthetic ? ' confidential' : '');
   const chip = $('ai-chip');
   chip.hidden = !p;
+  const qPop = $('q-pop');
+  qPop.hidden = !p;
+  qPop.open = false;
   if (!p) return;
   const copilot = p.provider === 'copilot';
   const name = copilot ? 'Copilot' + (p.ai_login ? ' · @' + p.ai_login : '') : AI_NAME[p.provider] || p.provider;
@@ -231,6 +237,19 @@ function paintTop() {
   const low = main && !main.unlimited && main.left <= main.included * 0.1;
   chip.replaceChildren(...[icon(ICON.spark, 14), h('span', {text: 'AI · '}), name,
     main && !main.unlimited ? h('span', {class: 'chip-count' + (low ? ' low' : ''), text: main.left.toLocaleString() + ' left'}) : null].filter(Boolean));  // replaceChildren would print null
+  const qData = ctx.questions || {questions: [], counts: {open: 0}};
+  const qOpen = qData.counts?.open || 0;
+  const openList = (qData.questions || []).filter(q => q.status === 'open');
+  $('q-btn').setAttribute('aria-label', qOpen ? plural(qOpen, 'open question') : 'Questions');
+  $('q-btn').replaceChildren(...[icon(ICON.questions, 14), h('span', {text: 'Questions'}),
+    qOpen ? h('span', {class: 'badge needs', text: String(qOpen)}) : null].filter(Boolean));
+  $('q-menu').replaceChildren(...[
+    h('div', {class: 'q-menu-head'}, h('span', {text: (ctx.project.details.name || ctx.pid) + ' · Open questions'}), h('span', {class: 'num', text: String(qOpen)})),
+    ...(openList.length ? openList.slice(0, 5).map(q => h('a', {class: 'q-menu-item', href: at('questions'), onclick: () => { qPop.open = false; }},
+      h('small', {text: (q.document ? SHORT[q.document] || q.document.toUpperCase() : 'Project-wide') + (q.section ? ' · ' + q.section : '')}),
+      h('span', {text: q.text}))) : [h('p', {class: 'muted', style: 'padding:8px 10px', text: 'No open questions.'})]),
+    h('div', {class: 'q-menu-foot'}, h('a', {href: at('questions'), class: 'btn quiet', text: openList.length > 5 ? 'View all ' + openList.length + ' open questions' : 'Open Questions page', onclick: () => { qPop.open = false; }}))
+  ].filter(Boolean));
 }
 async function loadProjects() { ctx.projects = (await api('/api/projects')).projects; }
 const CHEVRON = 'M4 6l4 4 4-4';
@@ -270,19 +289,22 @@ async function render(focus = true) {
   const main = $('main');
   markRail();
   main.replaceChildren(h('div', {class: 'page'}, h('div', {class: 'skeleton', role: 'status', 'aria-label': 'Loading'}, h('i'), h('i'), h('i'), h('i'), h('i'))));
-  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, settings: settingsPage};
+  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, questions: questionsPage, settings: settingsPage};
   try {
     if (r.pid) {
       if (!ctx.projects.some(p => p.id === r.pid)) await loadProjects();
       if (!ctx.projects.some(p => p.id === r.pid)) {
-        $('switch').hidden = true; $('ai-chip').hidden = true;  // never leave another project's navigation on screen
+        $('switch').hidden = true; $('ai-chip').hidden = true; $('q-pop').hidden = true;  // never leave another project's navigation on screen
         $('rail').replaceChildren(h('a', {href: '#/projects'}, 'All projects'));
         throw new Error('This project is not on this computer. Open one from All projects.');
       }
       if (r.pid !== ctx.pid) choose(r.pid);
-      ctx.project = await api(base());
+      const [project, questions] = await Promise.all([api(base()), api(base() + '/questions')]);
+      ctx.project = project;
+      ctx.questions = questions;
     } else {
       ctx.project = null;
+      ctx.questions = null;
       await loadProjects();  // the dashboard always shows current document stages
     }
     if (token !== view) return;
@@ -1157,6 +1179,119 @@ function approvalView(data, inDocument = false) {
   });
 }
 
+/* questions */
+const Q_STATUS = {open: ['Open', 'needs'], answered: ['Answered', 'primary'], applied: ['Applied', 'ok'], not_applicable: ['Not applicable', '']};
+let qFilter = 'open';
+async function waitDraftJob(doc) {
+  for (let i = 0; i < 120; i++) {
+    const state = await api(docRoute(doc) + '/draft');
+    if (state.job?.state !== 'running') return state.job;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  return {state: 'running'};
+}
+async function questionsPage() {
+  const data = ctx.questions || await api(base() + '/questions');
+  ctx.questions = data;
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const status = h('p', {class: 'note'});
+  const counts = data.counts || {open: 0, answered: 0, applied: 0, not_applicable: 0, total: 0};
+  const projectName = ctx.project.details.name || ctx.pid;
+  const draftedDocs = new Set(ctx.project.documents.filter(d => d.draft).map(d => d.type));
+  const applyBtn = btn('Apply answers (' + counts.answered + ')', () => act(applyBtn, async () => {
+    const answered = data.questions.filter(q => q.status === 'answered');
+    const targets = new Set();
+    for (const q of answered) {
+      if (q.document && draftedDocs.has(q.document)) targets.add(q.document);
+      if (!q.document) draftedDocs.forEach(d => targets.add(d));
+    }
+    if (!targets.size) {
+      say(status, 'Generate a draft for the document first so these answers can be applied.', 'warn');
+      return;
+    }
+    let authored = 0, redrafted = 0;
+    for (const doc of targets) {
+      say(status, 'Applying answers to ' + (SHORT[doc] || doc.toUpperCase()) + '…');
+      const res = await api(base() + '/questions/apply', send('POST', {document: doc}));
+      authored += res.authored || 0;
+      if (res.redraft && res.job?.state === 'running') {
+        const done = await waitDraftJob(doc);
+        if (done.state === 'failed') throw new Error(done.error || 'Updating ' + SHORT[doc] + ' failed.');
+        redrafted++;
+      }
+    }
+    const parts = [];
+    if (authored) parts.push('wrote ' + plural(authored, 'human section'));
+    if (redrafted) parts.push('updated ' + plural(redrafted, 'document'));
+    flash = {text: parts.length ? 'Applied answers: ' + parts.join(' and ') + '.' : 'Answers are already applied.', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')), 'primary');
+  applyBtn.disabled = !counts.answered;
+  const title = head('Questions', projectName + ': questions asked when evidence is missing or ambiguous. Answers become cited evidence and redraft only their sections.', applyBtn);
+  const filters = h('div', {class: 'seg', role: 'group', 'aria-label': 'Filter questions'},
+    [['open', 'Open (' + counts.open + ')'], ['answered', 'Answered (' + counts.answered + ')'], ['applied', 'Applied (' + counts.applied + ')'], ['all', 'All (' + counts.total + ')']].map(([key, label]) => {
+      const b = h('button', {type: 'button', text: label, 'aria-pressed': String(qFilter === key)});
+      b.addEventListener('click', () => { qFilter = key; render(false); });
+      return b;
+    }));
+  const list = data.questions.filter(q => qFilter === 'all' || q.status === qFilter);
+  if (!data.questions.length) return [title, shown, empty('No questions right now', 'When rules find missing inputs or AI sections ask a question instead of guessing, they appear here.', link(at('overview'), 'Back to overview', 'btn'))];
+  if (!list.length) return [title, shown, status, h('div', {class: 'toolbar'}, filters), empty('No ' + qFilter.replace('_', ' ') + ' questions', 'Switch the filter above to see questions in other states.')];
+  const byDoc = new Map();
+  for (const q of list) {
+    const dKey = q.document || '__project__';
+    if (!byDoc.has(dKey)) byDoc.set(dKey, new Map());
+    const sKey = q.section || '__general__';
+    if (!byDoc.get(dKey).has(sKey)) byDoc.get(dKey).set(sKey, []);
+    byDoc.get(dKey).get(sKey).push(q);
+  }
+  const profile = ctx.session.profile.documents;
+  const groups = [...byDoc.entries()].map(([dKey, secMap]) => {
+    const docLabel = dKey === '__project__' ? projectName + ' · Project-wide' : projectName + ' · ' + (profile[dKey]?.title || dKey) + ' (' + (SHORT[dKey] || dKey.toUpperCase()) + ')';
+    const blocks = [...secMap.entries()].map(([sKey, items]) => h('div', {class: 'q-group'},
+      sKey !== '__general__' ? h('h3', {class: 'q-sec-title', text: 'Section: ' + sKey}) : null,
+      h('div', {class: 'q-cards'}, items.map(q => questionCard(q)))));
+    return section(docLabel, plural([...secMap.values()].flat().length, 'question'), ...blocks);
+  });
+  return [title, shown, status, h('div', {class: 'toolbar'}, filters), ...groups];
+}
+function questionCard(q) {
+  const cardStatus = h('p', {class: 'note'});
+  const [stLabel, stTone] = Q_STATUS[q.status] || [q.status, ''];
+  const badgeText = q.status === 'applied' && q.applied_version ? stLabel + ' in v' + q.applied_version : stLabel;
+  const saveAnswer = (body, button) => act(button, async () => {
+    await api(base() + '/questions/' + q.id, send('POST', body));
+    flash = {text: body.not_applicable ? 'Marked question #' + q.id + ' not applicable.' : 'Answer saved as ANS-' + q.id + '.', tone: 'ok'};
+    render(false);
+  }, error => say(cardStatus, error.message, 'error'));
+  const naBtn = btn('Not applicable', e => saveAnswer({not_applicable: true}, e.currentTarget), 'quiet');
+  let controls;
+  if (q.options && q.options.length) {
+    controls = h('div', {class: 'q-opts'},
+      ...q.options.map(opt => btn(opt, e => saveAnswer({answer: opt}, e.currentTarget), q.answer === opt ? 'primary' : '')),
+      naBtn);
+  } else {
+    const id = 'q-ans-' + q.id;
+    const area = h('textarea', {id, maxlength: '4000', placeholder: 'Write the factual answer and name its source if applicable…'});
+    area.value = q.answer || '';
+    const save = btn('Save answer', e => saveAnswer({answer: area.value}, e.currentTarget), 'primary');
+    controls = h('div', {class: 'form'},
+      h('div', {class: 'field'}, h('label', {for: id, class: 'sr-only', text: 'Answer for question #' + q.id}), area),
+      h('div', {class: 'actions'}, save, naBtn));
+  }
+  return h('article', {class: 'q-card ' + (q.status === 'open' ? 'open' : '')},
+    h('div', {class: 'q-card-head'},
+      h('p', {class: 'q-card-text', text: q.text}),
+      h('div', {class: 'q-meta'},
+        h('span', {class: 'badge ' + (q.origin === 'ai' ? 'ai' : ''), text: q.origin === 'ai' ? 'AI question' : (q.rule || 'Rule')}),
+        h('span', {class: 'badge ' + stTone, text: badgeText}))),
+    h('p', {class: 'help', text: 'Why asked: ' + q.why}),
+    q.about && q.about.length ? h('div', {class: 'sources'}, 'Evidence', q.about.map(id => h('span', {class: 'id', text: id}))) : null,
+    q.answered_by ? h('p', {class: 'help', text: (q.status === 'not_applicable' ? 'Marked not applicable' : 'Answered as ANS-' + q.id) + ' by ' + q.answered_by + ' · ' + when(q.answered_at)}) : null,
+    controls, cardStatus);
+}
+
 /* sources */
 async function sourcesPage() {
   const profile = ctx.session.profile;
@@ -1471,12 +1606,16 @@ async function start() {
   let saved = null;
   try { saved = localStorage.getItem('dhf-project'); } catch {}
   choose(ctx.projects.some(p => p.id === saved) ? saved : ctx.session.project_id);
-  document.addEventListener('click', event => { if ($('picker').open && !$('picker').contains(event.target)) $('picker').open = false; });
+  document.addEventListener('click', event => {
+    if ($('picker').open && !$('picker').contains(event.target)) $('picker').open = false;
+    if ($('q-pop').open && !$('q-pop').contains(event.target)) $('q-pop').open = false;
+  });
   $('theme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
   $('menu').addEventListener('click', () => { const open = $('rail').classList.toggle('open'); $('menu').setAttribute('aria-expanded', String(open)); });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     if ($('picker').open) { $('picker').open = false; $('picker-label').focus(); }
+    else if ($('q-pop').open) { $('q-pop').open = false; $('q-btn').focus(); }
     else if ($('rail').classList.contains('open')) { $('rail').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false'); $('menu').focus(); }
   });
   window.addEventListener('hashchange', () => { if (!location.hash.includes('access=')) render(); });

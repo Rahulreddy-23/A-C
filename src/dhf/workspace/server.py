@@ -2,6 +2,7 @@
 
 import csv
 import hmac
+import html
 import io
 import json
 import re
@@ -75,6 +76,22 @@ def cell_text(value: object) -> str:
     """Spreadsheet-safe text: source titles must never run as formulas."""
     text = "" if value is None else str(value)
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def error_page(status: int, message: str) -> bytes:
+    """Readable self-contained HTML error page for non-API browser paths (no external assets)."""
+    safe = html.escape(message)
+    return (
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        f"<title>Error {status} · DHF Automation</title>"
+        "<style>body{font:15px/1.5 -apple-system,Segoe UI,system-ui,sans-serif;"
+        "max-width:560px;margin:64px auto;padding:0 20px;color:#14212f;background:#f4f6f9}"
+        ".card{background:#fff;border:1px solid #d9e0e8;border-radius:8px;padding:24px}"
+        "h1{font-size:20px;margin:0 0 8px}p{margin:0 0 16px;color:#56657a}"
+        "a{color:#04589c;font-weight:600}</style></head><body><div class='card'>"
+        f"<h1>Error {status}</h1><p>{safe}</p>"
+        '<a href="/">Return to workspace</a></div></body></html>'
+    ).encode()
 
 
 def make_workspace_server(
@@ -234,25 +251,44 @@ def make_workspace_server(
         def do_DELETE(self) -> None:
             self.dispatch()
 
+        def fail(
+            self,
+            status: int,
+            message: str,
+            action: str | None = None,
+            url: str | None = None,
+            with_action: bool = False,
+        ) -> None:
+            req_path = urlsplit(self.path).path
+            if self.command == "GET" and (
+                not req_path.startswith("/api/") or req_path == "/api/github/callback"
+            ):
+                return self.reply(status, error_page(status, message), "text/html; charset=utf-8")
+            body: dict[str, object] = {"error": message}
+            if with_action or action is not None:
+                body["action"] = action
+            if url:
+                body["url"] = url
+            self.json(status, body)
+
         def dispatch(self) -> None:
             host = self.headers.get("Host")
             if host not in self.allowed():
-                return self.json(403, {"error": "Unexpected host."})
+                return self.fail(403, "Unexpected host.")
             if self.command != "GET" and self.headers.get("Origin") != f"http://{host}":
-                return self.json(403, {"error": "Request must come from this workspace page."})
+                return self.fail(403, "Request must come from this workspace page.")
             try:
                 self.route()
             except WorkspaceError as error:
-                body = {"error": str(error), "action": error.action}
-                self.json(error.status, {**body, "url": error.url} if error.url else body)
+                self.fail(error.status, str(error), error.action, error.url, with_action=True)
             except ValidationError as error:
                 field = next((str(e["loc"][0]) for e in error.errors() if e.get("loc")), "")
                 named = f"Check the {field.replace('_', ' ')} field." if field else ""
-                self.json(400, {"error": named or "Check the connection or input fields."})
+                self.fail(400, named or "Check the connection or input fields.")
             except (UnicodeError, json.JSONDecodeError):
-                self.json(400, {"error": "Check the connection or input fields."})
+                self.fail(400, "Check the connection or input fields.")
             except Exception:
-                self.json(500, {"error": "Could not process this workspace request."})
+                self.fail(500, "Could not process this workspace request.")
 
         def read_body(self, content_type: str, limit: int) -> bytes:
             try:

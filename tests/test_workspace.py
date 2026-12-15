@@ -91,6 +91,15 @@ def item(wid: int, kind: str, body: str = "", project: str = PROJECT) -> dict:
     }
 
 
+def test_non_api_error_renders_readable_html_page() -> None:
+    from dhf.workspace.server import error_page
+
+    html_doc = error_page(404, "Page <not> found.").decode("utf-8")
+    assert "<!doctype html>" in html_doc.lower()
+    assert "Page &lt;not&gt; found." in html_doc
+    assert 'href="/"' in html_doc and "http://" not in html_doc and "https://" not in html_doc
+
+
 def test_pat_encrypted_and_audited_without_value(server, key, caplog, capsys) -> None:
     base, links, root = server
     endpoint = API + "/azure-connections"

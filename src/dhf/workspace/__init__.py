@@ -20,6 +20,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from dhf.config import setting
 from dhf.generate import generate_document
 from dhf.generate.knowledge import KNOWLEDGE_PARAM
+from dhf.generate.knowledge import code_candidates as find_code_candidates
 from dhf.generate.support import support_comments
 from dhf.graph import Store, diff_graph
 from dhf.impact import impact, regenerate
@@ -35,6 +36,13 @@ from dhf.review import (
     readiness,
     resolve_suggestion,
     review_validation,
+)
+from dhf.review.questions import (
+    answer_artifact,
+    model_questions,
+    question_key,
+    question_rules,
+    rule_questions,
 )
 from dhf.workspace.insights import gap_groups, merged_graph, requirement_trace
 from dhf.workspace.sources import (
@@ -125,6 +133,27 @@ CREATE TABLE IF NOT EXISTS knowledge_fetches (
     project_id TEXT NOT NULL REFERENCES projects(id), repo TEXT NOT NULL,
     branch TEXT NOT NULL, sha TEXT NOT NULL, fetched_at TEXT NOT NULL,
     knowledge TEXT NOT NULL, report TEXT NOT NULL, PRIMARY KEY (project_id, repo)
+);
+CREATE TABLE IF NOT EXISTS questions (
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    id INTEGER NOT NULL,
+    document_type TEXT,
+    section TEXT,
+    origin TEXT NOT NULL,
+    rule TEXT,
+    key TEXT NOT NULL,
+    text TEXT NOT NULL,
+    why TEXT NOT NULL,
+    about TEXT NOT NULL,
+    options TEXT NOT NULL,
+    status TEXT NOT NULL,
+    answer TEXT,
+    answered_by TEXT,
+    answered_at TEXT,
+    applied_version INTEGER,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, id),
+    UNIQUE (project_id, key)
 );
 """
 CODE_CLASSES = ("implements:code_file", "implements:code_change")
@@ -901,7 +930,7 @@ class Workspace:
             "audit": [dict(row) for row in audit],
         }
 
-    def graph(self, actor: str, doc: str) -> dict:
+    def evidence_graph(self, actor: str, doc: str) -> dict:
         self.require_member(actor)
         self.document(doc)
         with self.database() as db:
@@ -930,6 +959,242 @@ class Workspace:
             graph = self.with_knowledge(graph, fetches)
         self.graphs[doc] = (key, graph)
         return graph
+
+    def graph(self, actor: str, doc: str) -> dict:
+        base = self.evidence_graph(actor, doc)
+        with self.database() as db:
+            rows = db.execute(
+                """SELECT * FROM questions WHERE project_id=? AND status IN ('answered', 'applied')
+                   AND (document_type=? OR document_type IS NULL) ORDER BY id""",
+                (self.project_id, doc),
+            ).fetchall()
+        if not rows:
+            return base
+        artifacts = [{k: v for k, v in a.items() if k != "content_hash"} for a in base["artifacts"]]
+        links = list(base["links"])
+        ids = {a["id"] for a in artifacts}
+        for row in rows:
+            q = self.question_row(row)
+            art = answer_artifact(q)
+            if art["id"] not in ids:
+                artifacts.append(art)
+                ids.add(art["id"])
+            if (
+                q["rule"] == "Q03"
+                and q["options"]
+                and q["answer"] == q["options"][0]
+                and len(q["about"]) >= 2
+            ):
+                req_id, code_id = q["about"][0], q["about"][1]
+                if code_id in ids and req_id in ids:
+                    links.append(
+                        {
+                            "src": code_id,
+                            "dst": req_id,
+                            "type": "implements",
+                            "origin": "human_confirmed",
+                            "evidence": f"Confirmed by {q['answered_by']} in ANS-{q['id']}",
+                        }
+                    )
+        return validate_graph({"artifacts": artifacts, "links": links})
+
+    @staticmethod
+    def question_row(row: sqlite3.Row) -> dict:
+        return {
+            "id": row["id"],
+            "document": row["document_type"],
+            "section": row["section"],
+            "origin": row["origin"],
+            "rule": row["rule"],
+            "text": row["text"],
+            "why": row["why"],
+            "about": json.loads(row["about"]),
+            "options": json.loads(row["options"]),
+            "status": row["status"],
+            "answer": row["answer"],
+            "answered_by": row["answered_by"],
+            "answered_at": row["answered_at"],
+            "applied_version": row["applied_version"],
+        }
+
+    def code_candidates(self, graph: dict) -> list[dict]:
+        limit = int(question_rules()["Q03"].get("max", 25))
+        return find_code_candidates(graph, self.root / "knowledge.sqlite", limit)
+
+    def questions(self, actor: str) -> dict:
+        """Refresh rule and model questions without duplicating or dropping answered rows."""
+        self.require_member(actor)
+        rules = question_rules()
+        doc_entries: list[dict] = []
+        model_qs: list[dict] = []
+        for doc in DOC_TYPES:
+            manifest = self.manifest(doc)
+            if manifest is None:
+                continue
+            md_path = self.drafts_dir(doc) / f"{doc}.md"
+            blockers = (
+                readiness(md_path.read_text(encoding="utf-8"), manifest)["blockers"]
+                if md_path.is_file()
+                else []
+            )
+            doc_entries.append({"doc": doc, "manifest": manifest, "blockers": blockers})
+            model_qs.extend(model_questions(doc, manifest))
+        sfmea_graph = (
+            self.graph(actor, "sfmea")
+            if self.manifest("sfmea") is not None or self.inputs_ready("sfmea")
+            else None
+        )
+        unknown = [u for r in self.repos(actor) for u in r.get("unknown", [])]
+        candidates = self.code_candidates(self.project_graph(actor))
+        findings: list[dict] = []
+        fresh = rule_questions(rules, doc_entries, sfmea_graph, unknown, candidates, findings)
+        fresh.extend(model_qs)
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = {
+                row["key"]: row
+                for row in db.execute(
+                    "SELECT * FROM questions WHERE project_id=?", (self.project_id,)
+                ).fetchall()
+            }
+            next_id = db.execute(
+                "SELECT coalesce(max(id), 0) FROM questions WHERE project_id=?",
+                (self.project_id,),
+            ).fetchone()[0]
+            seen_keys: set[str] = set()
+            ts = now()
+            for q in fresh:
+                key = question_key(q)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                if key not in existing:
+                    next_id += 1
+                    db.execute(
+                        """INSERT INTO questions (
+                               project_id, id, document_type, section, origin, rule, key,
+                               text, why, about, options, status, created_at
+                           ) VALUES (?,?,?,?,?,?,?,?,?,?,?,'open',?)""",
+                        (
+                            self.project_id,
+                            next_id,
+                            q.get("document"),
+                            q.get("section"),
+                            q["origin"],
+                            q.get("rule"),
+                            key,
+                            q["text"],
+                            q["why"],
+                            json.dumps(q.get("about", [])),
+                            json.dumps(q.get("options", [])),
+                            ts,
+                        ),
+                    )
+            for key, row in existing.items():
+                if row["status"] == "open" and key not in seen_keys:
+                    db.execute(
+                        "DELETE FROM questions WHERE project_id=? AND id=?",
+                        (self.project_id, row["id"]),
+                    )
+            rows = db.execute(
+                "SELECT * FROM questions WHERE project_id=? ORDER BY id", (self.project_id,)
+            ).fetchall()
+        items = [self.question_row(row) for row in rows]
+        by_status = Counter(q["status"] for q in items)
+        counts = {
+            "open": by_status["open"],
+            "answered": by_status["answered"],
+            "applied": by_status["applied"],
+            "not_applicable": by_status["not_applicable"],
+            "total": len(items),
+        }
+        return {"questions": items, "counts": counts}
+
+    def answer(self, actor: str, qid: int, body: dict) -> dict:
+        self.require_member(actor)
+        not_applicable = bool(body.get("not_applicable"))
+        if not not_applicable:
+            raw = body.get("answer")
+            if not isinstance(raw, str) or not raw.strip():
+                raise WorkspaceError(422, "Write an answer before saving.")
+            text = raw.strip()
+            if len(text) > 4000:
+                raise WorkspaceError(422, "Keep the answer under 4,000 characters.")
+            status = "answered"
+        else:
+            text = None
+            status = "not_applicable"
+        at = now()
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM questions WHERE project_id=? AND id=?", (self.project_id, qid)
+            ).fetchone()
+            if row is None:
+                raise WorkspaceError(404, "Question not found.")
+            db.execute(
+                """UPDATE questions SET status=?, answer=?, answered_by=?, answered_at=?,
+                   applied_version=NULL WHERE project_id=? AND id=?""",
+                (status, text, actor, at, self.project_id, qid),
+            )
+            updated = db.execute(
+                "SELECT * FROM questions WHERE project_id=? AND id=?", (self.project_id, qid)
+            ).fetchone()
+        return self.question_row(updated)
+
+    def apply_answers(self, actor: str, doc: str) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        manifest = self.manifest(doc)
+        if manifest is None:
+            raise WorkspaceError(404, "Generate a draft first.")
+        with self.database() as db:
+            rows = db.execute(
+                """SELECT * FROM questions WHERE project_id=? AND status='answered'
+                   AND (document_type=? OR document_type IS NULL) ORDER BY id""",
+                (self.project_id, doc),
+            ).fetchall()
+        authored = 0
+        other = False
+        for row in rows:
+            if row["rule"] == "Q01" and row["document_type"] == doc and row["section"]:
+                self.review(
+                    actor,
+                    doc,
+                    {
+                        "kind": "section",
+                        "section": row["section"],
+                        "text": row["answer"],
+                        "rationale": f"Answered question #{row['id']}",
+                    },
+                )
+                with self.database() as db:
+                    db.execute(
+                        """UPDATE questions SET status='applied', applied_version=?
+                           WHERE project_id=? AND id=?""",
+                        (manifest["doc_version"], self.project_id, row["id"]),
+                    )
+                authored += 1
+            else:
+                other = True
+        return {"authored": authored, "redraft": other}
+
+    def mark_answers_applied(self, doc: str, manifest: dict) -> None:
+        in_manifest = {a["artifact_id"] for a in manifest["source_snapshot"]}
+        version = manifest["doc_version"]
+        with self.database() as db:
+            rows = db.execute(
+                """SELECT id FROM questions WHERE project_id=? AND status='answered'
+                   AND (document_type=? OR document_type IS NULL)""",
+                (self.project_id, doc),
+            ).fetchall()
+            for row in rows:
+                if f"ANS-{row['id']}" in in_manifest:
+                    db.execute(
+                        """UPDATE questions SET status='applied', applied_version=?
+                           WHERE project_id=? AND id=?""",
+                        (version, self.project_id, row["id"]),
+                    )
 
     def knowledge_params(self) -> dict:
         """Where opted-in sections search repository code; stripped from every manifest."""
@@ -1090,12 +1355,14 @@ class Workspace:
                 params = {"release": release, **self.knowledge_params()}
                 result = generate_document(doc, graph, params, provider, out=out, llm=llm)
                 if manifest is None:
+                    self.mark_answers_applied(doc, result["manifest"])
                     return {"updated": True, "version": 1, "stale": [], "redrafted": False}
                 # A full redraft continues the version line and shows Word what changed.
                 result["manifest"]["doc_version"] = manifest["doc_version"] + 1
                 previous.write_text(old, encoding="utf-8", newline="\n")
                 self.rerender(doc, result["markdown"], result["manifest"])
                 version = result["manifest"]["doc_version"]
+                self.mark_answers_applied(doc, result["manifest"])
                 return {"updated": True, "version": version, "stale": [], "redrafted": True}
             markdown = (out / f"{doc}.md").read_text(encoding="utf-8")
             report = impact(graph, manifest)
@@ -1108,6 +1375,7 @@ class Workspace:
             with_code = {**manifest, "params": {**manifest["params"], **self.knowledge_params()}}
             result = regenerate(graph, with_code, markdown, report, out, llm)
             version = result["manifest"]["doc_version"]
+            self.mark_answers_applied(doc, result["manifest"])
             return {"updated": True, "version": version, "stale": stale, "redrafted": False}
 
     def changes(self, actor: str, doc: str) -> dict:

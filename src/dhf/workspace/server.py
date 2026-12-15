@@ -537,6 +537,20 @@ def make_workspace_server(
                     return self.json(200, workspace.test_github(actor, slot))
                 if step == "check" and slot == "copilot" and self.command == "POST":
                     return self.json(200, workspace.check_copilot(actor))
+            if path == "/questions" and self.command == "GET":
+                return self.json(200, workspace.questions(actor))
+            if path == "/questions/apply" and self.command == "POST":
+                doc = self.json_body().get("document")
+                if not isinstance(doc, str) or not doc:
+                    raise WorkspaceError(400, "Choose a document to update.")
+                plan = workspace.apply_answers(actor, doc)
+                if plan["redraft"]:
+                    job = start_draft(pid, workspace, actor, doc, False)
+                    return self.json(202, {**plan, "job": job})
+                return self.json(200, {**plan, "job": None})
+            question = re.fullmatch(r"/questions/(\d+)", path)
+            if question and self.command == "POST":
+                return self.json(200, workspace.answer(actor, int(question[1]), self.json_body()))
             document = re.fullmatch(r"/documents/([a-z]+)/(\w+)(?:/([\w.-]+))?", path)
             if document:
                 return self.document_route(pid, workspace, actor, *document.groups())

@@ -85,3 +85,58 @@ def knowledge_evidence(section: dict, pack: dict, graph: dict, db_path: str) -> 
         }
         for artifact, chunks in picked.items()
     ]
+
+
+def code_candidates(graph: dict, db_path: Path, limit: int = 25) -> list[dict]:
+    """Requirements with no implements link from code, paired with their top FTS match."""
+    if not db_path.is_file() or limit <= 0:
+        return []
+    nodes = {a["id"]: a for a in graph["artifacts"]}
+    linked = {
+        e["dst"]
+        for e in graph["links"]
+        if e["type"] == "implements"
+        and e["origin"] in ("explicit", "human_confirmed")
+        and nodes.get(e["src"], {}).get("type") in ("code_file", "code_change")
+    }
+    requirements = sorted(
+        (
+            a
+            for a in graph["artifacts"]
+            if a["type"] in ("user_need", "system_req", "software_req") and a["id"] not in linked
+        ),
+        key=lambda a: a["id"],
+    )
+    found: list[dict] = []
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            for req in requirements:
+                if len(found) >= limit:
+                    break
+                terms = list(dict.fromkeys(w.lower() for w in WORD.findall(req["title"])))[
+                    :MAX_TERMS
+                ]
+                if not terms:
+                    continue
+                match = " OR ".join(f'"{term}"' for term in terms)
+                rows = db.execute(
+                    "SELECT artifact, lines FROM chunks WHERE chunks MATCH ? "
+                    "ORDER BY bm25(chunks) LIMIT 10",
+                    (match,),
+                ).fetchall()
+                for artifact, lines in rows:
+                    if artifact in nodes and nodes[artifact]["type"] == "code_file":
+                        found.append(
+                            {
+                                "requirement": req["id"],
+                                "title": req["title"],
+                                "artifact": artifact,
+                                "path": nodes[artifact]["attributes"].get("path", artifact),
+                                "lines": lines,
+                            }
+                        )
+                        break
+    except sqlite3.OperationalError:
+        return []
+    return found

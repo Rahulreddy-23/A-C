@@ -98,6 +98,15 @@ def impact(graph: dict, manifest: dict, previous: dict | None = None) -> dict:
                     causes = [{"artifact": None, "reason": "query_facts_changed"}]
         else:
             causes.append({"artifact": section.get("entity"), "reason": "entity_removed"})
+        for id in sorted(changed):
+            attrs = nodes.get(id, {}).get("attributes", {})
+            if attrs.get("answers_section") == section["id"] and attrs.get("document") in (
+                manifest["doc_id"],
+                None,
+            ):
+                cause = {"artifact": id, "reason": "section_input"}
+                if cause not in causes and not any(c["artifact"] == id for c in causes):
+                    causes.append(cause)
         possible = [
             {"artifact": source, "via": id, "reason": "one_hop_neighbor"}
             for id in sorted(cited & neighbors.keys())

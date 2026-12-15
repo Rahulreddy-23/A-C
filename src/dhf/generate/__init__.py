@@ -436,6 +436,23 @@ def section_pack(section: dict, graph: dict, params: dict) -> dict:
             **pack,
             "evidence": [*pack["evidence"], *(a for a in found if a["id"] not in known)],
         }
+    answers = [
+        a
+        for a in graph["artifacts"]
+        if a["type"] == "review" and a["attributes"].get("answers_section") == section["id"]
+    ]
+    if answers:
+        from dhf.models.values import fact_numbers
+
+        answered_ids = {a["id"] for a in answers}
+        nums = set(pack["facts"].get("source_numbers", [])) | fact_numbers(
+            [{"body": a["body"], "attributes": a["attributes"]} for a in answers]
+        )
+        pack = {
+            **pack,
+            "facts": {**pack["facts"], "source_numbers": sorted(nums)},
+            "evidence": [*answers, *(a for a in pack["evidence"] if a["id"] not in answered_ids)],
+        }
     return pack
 
 

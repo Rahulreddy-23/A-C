@@ -681,3 +681,8 @@ def test_hints_use_fictional_names_only() -> None:
     combined = (hints + "\n" + glossary).lower()
     for forbidden in ("bd.com", "becton", "@"):
         assert forbidden not in combined, f"Forbidden string {forbidden!r} in HINTS/GLOSSARY"
+
+
+def test_workspace_never_links_to_legacy_explorer_html() -> None:
+    app_js = Path("specs/render/workspace/app.js").read_text(encoding="utf-8")
+    assert "'/evidence'" not in app_js and '"/evidence"' not in app_js

@@ -173,7 +173,6 @@ const note = (text, tone = '') => h('p', {class: 'note ' + tone, role: tone === 
 function say(node, text, tone = '') { node.textContent = text; node.className = 'note ' + tone; node.setAttribute('role', tone === 'error' ? 'alert' : 'status'); }
 const btn = (text, onclick, cls = '') => h('button', {class: 'btn ' + cls, type: 'button', text, onclick});
 const link = (href, text, cls = 'btn') => h('a', {class: cls, href, text});
-const external = (href, text, cls = 'btn') => h('a', {class: cls, href, text, target: '_blank', rel: 'noopener'});
 const download = (href, text, cls = 'btn') => h('a', {class: cls, href, text, download: ''});
 const section = (title, meta, ...body) => h('section', {class: 'section'}, h('div', {class: 'section-head'}, h('h2', {text: title}), meta ? h('span', {text: meta}) : null), ...body);
 const head = (title, text, ...actions) => h('div', {class: 'head'}, h('div', {}, h('h1', {text: title}), text ? h('p', {text}) : null), actions.some(Boolean) ? h('div', {class: 'actions'}, actions) : null);
@@ -414,6 +413,8 @@ function choose(pid) {
   lastReviewedState = null;
   setupReqChoice = null;
   setupFetchSummary = null;
+  graphFocus = null;
+  graphPick = null;
   try { localStorage.setItem('dhf-project', pid); } catch {}
   paintSwitch();
 }
@@ -484,9 +485,9 @@ async function overviewPage() {
   const total = r.user_need + r.system_req + r.software_req;
   const subject = data.subject === 'system_req' ? 'system requirement' : 'software requirement';
   const meta = [d.product, d.version && 'Version ' + d.version, d.release && 'Release ' + d.release].filter(Boolean).join(' · ');
-  const title = head(d.name || ctx.pid, meta || 'Project overview: track document stages, coverage and open review work.', total ? external(base() + '/evidence', 'Open trace graph') : null, link(at('review'), 'Review work', 'btn primary'));
+  const title = head(d.name || ctx.pid, meta || 'Project overview: track document stages, coverage and open review work.', total ? link(at('traceability/graph'), 'Open trace graph') : null, link(at('review'), 'Review work', 'btn primary'));
   const banner = finishSetupBanner();
-  if (!total) return [title, banner, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad'), 'Add document inputs')), connectionsSection()];
+  if (!total) return [title, banner, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad/inputs'), 'Add document inputs')), connectionsSection()];
   const res = data.results;
   const work = data.review;
   const gaps = data.gaps.reduce((n, g) => n + g.count, 0);
@@ -826,6 +827,7 @@ function projectForm(details, onSaved) {
     act(submit, async () => {
       if (details) {
         await api(base() + '/details', send('POST', value));
+        await loadProjects();
         flash = {text: 'Project details saved.', tone: 'ok'};
         if (onSaved) onSaved(); else render(false);
         return;
@@ -887,8 +889,8 @@ async function documentPage(doc, step) {
   else if (key === 'evidence') {
     body = h('div', {class: 'cols'}, h('div', {}, evidenceSection(state)),
       h('div', {}, connection ? section('Azure DevOps', 'read-only', connectionSummary(doc, connection, !state.snapshot)) : null,
-        section('All evidence', null, h('p', {class: 'muted', text: 'Every requirement, test and file this document can cite, with its source and revision.'}),
-          hasInputs ? external(docRoute(doc) + '/evidence', 'Open evidence') : h('p', {}, link(at('documents/' + doc + '/inputs'), 'Add inputs first', 'btn quiet')))));
+        section('All evidence', null, h('p', {class: 'muted', text: 'Inspect every requirement, test, code file and link in the workspace Traceability views.'}),
+          hasInputs ? h('div', {class: 'actions', style: 'margin-top:10px'}, link(at('traceability/graph'), 'Open trace graph', 'btn primary'), link(at('traceability/requirements'), 'Requirements table', 'btn quiet')) : h('p', {}, link(at('documents/' + doc + '/inputs'), 'Add inputs first', 'btn quiet')))));
   } else if (key === 'draft') {
     const [changes, redline] = draft ? await Promise.all([api(docRoute(doc) + '/changes').catch(() => null), api(docRoute(doc) + '/redline').catch(() => null)]) : [null, null];
     body = [h('div', {class: 'cols'}, h('div', {}, draftSection(doc, drafting, changes)), h('div', {}, evidenceSection(state))), redline ? redlineSection(doc, redline) : null];
@@ -897,7 +899,7 @@ async function documentPage(doc, step) {
     const mine = {...data, queue: data.queue.filter(q => q.document === doc), suggestions: data.suggestions.filter(x => x.document === doc),
       sections: data.sections.filter(x => x.document === doc), rejections: data.rejections.filter(x => x.document === doc)};
     body = !mine.queue.length ? empty('Nothing to review yet', 'Generate a draft first. Its AI suggestions and review tasks appear here.', link(at('documents/' + doc + '/draft'), 'Go to Draft', 'btn primary'))
-      : [mine.suggestions.length ? section('AI suggestions', 'decide each one', suggestionsView(mine)) : null, queueView(mine), redline ? redlineSection(doc, redline) : null];
+      : [mine.suggestions.length ? section('AI suggestions', 'decide each one', suggestionsView(mine)) : null, queueView(mine, true), redline ? redlineSection(doc, redline) : null];
   } else {
     const data = await api(base() + '/review');
     const mine = data.queue.filter(q => q.document === doc);
@@ -1450,7 +1452,7 @@ function evidenceSection(state) {
     s ? h('p', {}, plural(s.requirements, 'requirement') + ' among ' + plural(s.items.length, 'work item') + (files ? ', plus ' + plural(files, 'input file') : '') + '.') : files ? null : h('p', {class: 'muted', text: 'Fetch requirements or add input files.'}),
     counts.length ? h('ul', {class: 'rows'}, counts.map(([type, n]) => h('li', {}, h('span', {text: TYPES[type] || type.replaceAll('_', ' ')}), h('span', {class: 'num', text: String(n)})))) : null,
     s?.items.length ? h('details', {style: 'margin-top:10px'}, h('summary', {text: 'Work items (' + s.items.length + ')'}),
-      s.items.length > 500 ? h('p', {class: 'help', text: 'Showing the first 500. Open evidence for every item.'}) : null,
+      s.items.length > 500 ? h('p', {class: 'help'}, 'Showing the first 500. ', h('a', {href: at('traceability/graph'), text: 'Open Traceability'}), ' to search every item.') : null,
       table(['ID', 'Type', 'Title'], s.items.slice(0, 500).map(item => h('tr', {}, h('td', {class: 'id', text: item.id}), h('td', {text: TYPES[item.type] || item.type}), h('td', {text: item.title}))))) : null);
 }
 function draftSection(doc, drafting, changes) {
@@ -1491,7 +1493,7 @@ function draftSection(doc, drafting, changes) {
       h('dt', {text: 'Drafted with'}), h('dd', {text: draft.model.provider + ' · ' + draft.model.name}),
       h('dt', {text: 'Sections'}), h('dd', {class: 'num', text: String(draft.sections.length)}),
       h('dt', {text: 'Validator'}), h('dd', {text: draft.validation.rejected.length + ' rejected · ' + draft.validation.downgraded.length + ' downgraded · ' + draft.validation.coerced.length + ' coerced'}),
-      h('dt', {text: 'Review'}), h('dd', {}, draft.readiness.ready ? h('span', {class: 's-ok', text: 'Ready for approval'}) : h('a', {href: at('review/queue'), class: 's-warn', text: plural(blockers, 'blocker') + ' to clear'})),
+      h('dt', {text: 'Review'}), h('dd', {}, draft.readiness.ready ? h('span', {class: 's-ok', text: 'Ready for approval'}) : h('a', {href: at('documents/' + doc + '/review'), class: 's-warn', text: plural(blockers, 'blocker') + ' to clear'})),
       draft.redline ? [h('dt', {text: 'Tracked changes'}), h('dd', {class: 'num', text: draft.docx.insertions + ' insertions · ' + draft.docx.deletions + ' deletions'})] : null));
   }
   if (changes) {
@@ -1504,7 +1506,7 @@ function draftSection(doc, drafting, changes) {
   parts.push(h('div', {class: 'actions'}, update,
     draft ? download(docRoute(doc) + '/files/' + doc + '.docx', 'Word') : null,
     draft ? download(docRoute(doc) + '/files/' + doc + '.md', 'Markdown') : null,
-    draft ? link(at('review/queue'), 'Review', !behind && draft.readiness.blockers.length ? 'btn primary' : 'btn quiet') : null, redraft), confirm, status);
+    draft ? link(at('documents/' + doc + '/review'), 'Review', !behind && draft.readiness.blockers.length ? 'btn primary' : 'btn quiet') : null, redraft), confirm, status);
   box.append(...parts.flat().filter(Boolean));
   return box;
 }
@@ -1515,7 +1517,7 @@ async function tracePage(tab) {
   if (!TRACE[tab]) tab = 'graph';
   const [{trace, groups}, graph] = await Promise.all([api(base() + '/traceability'), tab === 'graph' ? api(base() + '/traceability/graph') : null]);
   const title = head('Traceability', 'See how requirements connect to design, code, tests and risk controls. Open Graph or Gap analysis to find missing links.',
-    trace.rows.length ? download(base() + '/rtm.csv', 'Export RTM (CSV)') : null, trace.rows.length ? external(base() + '/evidence', 'Open evidence explorer') : null);
+    trace.rows.length ? download(base() + '/rtm.csv', 'Export RTM (CSV)') : null);
   const tabs = h('nav', {class: 'tabs', 'aria-label': 'Traceability views'}, Object.entries(TRACE).map(([key, label]) => h('a', {href: at('traceability/') + key, text: label, 'aria-current': key === tab ? 'page' : null})));
   const glossary = glossaryPanel(['evidence', 'trace_link', 'gap', 'rtm']);
   if (tab === 'gaps') return [title, tabs, glossary, groups.length ? gapView(groups) : empty('No gaps checked yet', 'Fetch requirements from Azure DevOps or upload document inputs to run gap analysis.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad/inputs'), 'Add document inputs'))];
@@ -1769,16 +1771,16 @@ function suggestionsView(data) {
     h('div', {class: 'toolbar'}, show, which, h('span', {class: 'muted', text: plural(open, 'open suggestion')})),
     h('div', {class: 'table-wrap'}, h('table', {}, h('thead', {}, h('tr', {}, h('th', {scope: 'col'}, all), h('th', {scope: 'col', text: 'Suggestion and sources'}), h('th', {scope: 'col', text: 'Decision'}))), body))];
 }
-function queueView(data) {
+function queueView(data, inDocument = false) {
   return data.queue.map(q => {
     const sections = data.sections.filter(s => s.document === q.document);
     const rejections = data.rejections.filter(r => r.document === q.document && r.status === 'open');
     const reasons = Object.entries(q.blockers);
     return section(q.document_title + ' (' + SHORT[q.document] + ') · v' + q.version, (STAGE[q.stage] || [q.stage])[0],
       reasons.length ? h('ul', {class: 'rows'}, reasons.map(([reason, n]) => h('li', {}, h('span', {text: REASON[reason] || reason}), h('span', {class: 'num s-warn', text: String(n)})))) : note('No review blockers. Record the approval next.', 'ok'),
-      q.blockers.unresolved_suggestion ? h('p', {style: 'margin-top:8px'}, link(at('review/suggestions'), 'Decide AI suggestions', 'btn quiet')) : null,
+      !inDocument && q.blockers.unresolved_suggestion ? h('p', {style: 'margin-top:8px'}, link(at('review/suggestions'), 'Decide AI suggestions', 'btn quiet')) : null,
       sections.map(s => sectionEditor(q.document, s)), rejections.map(r => rejectionItem(q.document, r)),
-      h('div', {class: 'actions', style: 'margin-top:12px'}, download(docRoute(q.document) + '/files/' + q.document + '.docx', 'Word'), link(at('documents/') + q.document, 'Open document', 'btn quiet'), !reasons.length && q.stage !== 'approved' ? link(at('review/approval'), 'Record approval', 'btn primary') : null));
+      h('div', {class: 'actions', style: 'margin-top:12px'}, download(docRoute(q.document) + '/files/' + q.document + '.docx', 'Word'), inDocument ? null : link(at('documents/') + q.document, 'Open document', 'btn quiet'), !reasons.length && q.stage !== 'approved' ? link(inDocument ? at('documents/' + q.document + '/approve') : at('review/approval'), 'Record approval', 'btn primary') : null));
   });
 }
 function sectionEditor(doc, s) {
@@ -1837,7 +1839,7 @@ function approvalView(data, inDocument = false) {
         h('div', {class: 'fields'}, h('div', {class: 'field'}, h('label', {for: refId, text: 'eQMS reference (required)'}), reference), h('div', {class: 'field wide'}, h('label', {for: noteId, text: 'Comment'}), comment, h('small', {id: noteId + '-help', text: HINTS.review_approval_comment.help}))),
         h('div', {class: 'actions'}, record), status)
         : q.stage === 'approved' ? note('v' + q.version + ' is the approved baseline.', 'ok')
-        : h('p', {class: 'muted', style: 'margin-top:8px'}, 'Clear the review blockers first. ', h('a', {href: at('review/queue'), text: 'Open the review queue'})),
+        : h('p', {class: 'muted', style: 'margin-top:8px'}, 'Clear the review blockers first. ', h('a', {href: inDocument ? at('documents/' + q.document + '/review') : at('review/queue'), text: inDocument ? 'Go to Review' : 'Open the review queue'})),
       q.approvals.length ? h('div', {style: 'margin-top:12px'}, table(['Version', 'eQMS reference', 'Recorded by', 'Date', 'Comment'], q.approvals.map(a => h('tr', {}, h('td', {class: 'num', text: 'v' + a.version}), h('td', {class: 'id', text: a.reference}), h('td', {text: a.approver}), h('td', {class: 'num', text: when(a.approved_at)}), h('td', {text: a.comment || '—'}))))) : null);
   });
 }

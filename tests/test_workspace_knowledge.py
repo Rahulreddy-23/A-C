@@ -305,3 +305,12 @@ def test_renamed_repository_does_not_collide_or_500(workspace) -> None:
         fetched = workspace.fetch_repo("owner", "old-org/pump")
     assert fetched["repo"] == REPO
     assert [r["repo"] for r in workspace.repos("owner")] == [REPO]
+
+
+def test_repository_fetch_activity_names_the_repository(workspace) -> None:
+    workspace.add_repo("owner", RepoInput(repo=REPO))
+    with respx.mock() as wire:
+        github(wire)
+        workspace.fetch_repo("owner", REPO)
+    actions = [e["action"] for e in workspace.github_activity("owner")]
+    assert f"fetched:{REPO}" in actions

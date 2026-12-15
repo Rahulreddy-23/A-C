@@ -768,7 +768,7 @@ class Workspace:
                     [(c["id"], c["artifact"], name, c["lines"], c["text"]) for c in chunks],
                 )
             self.graphs.clear()
-        self.record_github_check(actor, "repositories", {"sso": "ok"}, "fetched")
+        self.record_github_check(actor, "repositories", {"sso": "ok"}, f"fetched:{name}")
         return next(r for r in self.repos(actor) if r["repo"] == name)
 
     def repos(self, actor: str) -> list[dict]:

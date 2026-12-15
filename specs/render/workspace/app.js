@@ -1643,7 +1643,7 @@ async function githubPage() {
     h('div', {class: 'cols even'}, h('div', {}, tokenCard('copilot', rows)), h('div', {}, tokenCard('repositories', rows))),
     repoSection(repos, rows),
     section('Token activity', 'never the token itself', data.github_audit.length ? h('ul', {class: 'rows'}, data.github_audit.map(e => h('li', {},
-      h('span', {text: SLOT[e.slot].title + ' ' + (ACTIVITY[e.action] || e.action) + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)}))))
+      h('span', {text: SLOT[e.slot].title + ' ' + (e.action.startsWith('fetched:') ? 'read ' + e.action.slice(8) : (ACTIVITY[e.action] || e.action)) + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)}))))
       : h('p', {class: 'muted', text: 'No activity yet.'}))];
 }
 /* repositories: the knowledge base */

@@ -114,6 +114,7 @@ const ICON = {
   review: 'M3 2.5h10v11H3zM5.5 8.2l1.8 1.8 3.2-3.5',
   questions: 'M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12M6.2 6.2a1.8 1.8 0 0 1 3.5.6c0 1.2-1.7 1.5-1.7 2.4M8 11.6h.01',
   changes: 'M8 3.5v4.5l3 2M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12',
+  setup: 'M3 4.5h1.5M7 4.5h6M3 8h1.5M7 8h6M3 11.5h1.5M7 11.5h6',
   settings: 'M2.5 4.5h11M2.5 11.5h11M10.5 3v3M5.5 10v3',
   moon: 'M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z',
   sun: 'M8 5.25a2.75 2.75 0 1 0 0 5.5a2.75 2.75 0 1 0 0-5.5M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9',
@@ -246,8 +247,8 @@ async function act(button, fn, onError) {
 }
 
 /* shell */
-const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'questions', 'changes', 'settings'];
-const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', questions: 'Questions', changes: 'Changes', settings: 'Settings'};
+const PROJECT_PAGES = ['overview', 'setup', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'questions', 'changes', 'settings'];
+const PAGE_TITLE = {overview: 'Overview', setup: 'Setup guide', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', questions: 'Questions', changes: 'Changes', settings: 'Settings'};
 // Project pages carry their project in the address (#/p/<project>/<page>/<tab>), so Back,
 // bookmarks and shared links always open the same project.
 function route() {
@@ -306,6 +307,7 @@ function paintRail() {
       navLink('questions', 'Questions', 'questions', qOpen ? h('span', {class: 'mark needs', title: plural(qOpen, 'open question'), text: String(qOpen)}) : null),
       navLink('changes', 'Changes', 'changes'),
       h('h2', {text: 'Project'}),
+      navLink('setup', 'Setup guide', 'setup'),
       navLink('settings', 'Settings', 'settings'));
   }
   markRail();
@@ -377,6 +379,8 @@ function choose(pid) {
   replacing = null;
   lastRedlinePreview = null;
   lastReviewedState = null;
+  setupReqChoice = null;
+  setupFetchSummary = null;
   try { localStorage.setItem('dhf-project', pid); } catch {}
   paintSwitch();
 }
@@ -397,7 +401,7 @@ async function render(focus = true) {
   const main = $('main');
   markRail();
   main.replaceChildren(h('div', {class: 'page'}, h('div', {class: 'skeleton', role: 'status', 'aria-label': 'Loading'}, h('i'), h('i'), h('i'), h('i'), h('i'))));
-  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, questions: questionsPage, changes: changesPage, settings: settingsPage};
+  const pages = {projects: projectsPage, overview: overviewPage, setup: setupPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, questions: questionsPage, changes: changesPage, settings: settingsPage};
   try {
     if (r.pid) {
       if (!ctx.projects.some(p => p.id === r.pid)) await loadProjects();
@@ -426,7 +430,10 @@ async function render(focus = true) {
     main.replaceChildren(h('div', {class: 'page'}, head('This page could not load', ''), note(error.message, 'error'),
       h('div', {class: 'actions', style: 'margin-top:12px'}, btn('Try again', () => render()), link('#/projects', 'All projects', 'btn quiet'))));
   }
-  if (focus) main.focus({preventScroll: true});
+  if (focus) {
+    const target = main.querySelector('[data-autofocus]');
+    (target || main).focus({preventScroll: true});
+  }
   main.scrollTop = 0;
   const title = main.querySelector('h1')?.textContent || 'Workspace';
   const project = r.pid && r.pid === ctx.pid && ctx.project ? ctx.project.details.name || ctx.pid : null;
@@ -445,7 +452,8 @@ async function overviewPage() {
   const subject = data.subject === 'system_req' ? 'system requirement' : 'software requirement';
   const meta = [d.product, d.version && 'Version ' + d.version, d.release && 'Release ' + d.release].filter(Boolean).join(' · ');
   const title = head(d.name || ctx.pid, meta || 'Project overview', total ? external(base() + '/evidence', 'Open trace graph') : null, link(at('review'), 'Review work', 'btn primary'));
-  if (!total) return [title, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad'), 'Add document inputs')), connectionsSection()];
+  const banner = finishSetupBanner();
+  if (!total) return [title, banner, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad'), 'Add document inputs')), connectionsSection()];
   const res = data.results;
   const work = data.review;
   const gaps = data.gaps.reduce((n, g) => n + g.count, 0);
@@ -466,7 +474,200 @@ async function overviewPage() {
       h('li', {}, h('span', {text: 'Traceability'}), h('span', {class: 'num', text: t.percent === null ? 'not assessable' : pct(t.percent) + ' · ' + t.complete + '/' + t.total + ' ' + (t.levels.length === 2 ? 'allocated and verified' : t.levels[0] === 'verification' ? 'verified' : 'allocated')})))),
     connectionsSection(),
     section('Provenance', null, h('dl', {class: 'kv'}, provenanceRows())));
-  return [title, needsRelease(), documentCards(), h('div', {class: 'cols'}, left, right)];
+  return [title, banner, needsRelease(), documentCards(), h('div', {class: 'cols'}, left, right)];
+}
+
+/* setup guide */
+const SETUP_STEPS = [
+  {key: 'project', title: 'About the project', optional: false,
+    what: 'Name this project and set the release number you are documenting.',
+    why: 'The release decides which test results count. If your test runs are for 2.1.0, enter 2.1.0.'},
+  {key: 'requirements', title: 'Where your requirements come from', optional: true,
+    what: 'Choose where this app reads your requirements, tests and existing files.',
+    why: 'Every statement in a generated document must trace back to a real source so reviewers can audit it.'},
+  {key: 'ai', title: 'AI drafting', optional: true,
+    what: 'Connect a GitHub Copilot token if you want AI to draft prose around your evidence.',
+    why: 'Without it the app still drafts, using offline rules only, and every statement still needs a source.'},
+  {key: 'code', title: 'Code from GitHub', optional: true,
+    what: 'Connect a GitHub repository so source files, commits and pull requests become cited evidence.',
+    why: 'Code that names a requirement (e.g. # Implements: SRS-012) gets linked to it automatically.'},
+  {key: 'ready', title: "You're ready", optional: false,
+    what: 'Check what is set up for this project and open your first document.',
+    why: 'Anything you skipped can be added later from the sidebar without losing your work.'}
+];
+const setupHiddenKey = (pid = ctx.pid) => 'dhf-setup-hidden:' + pid;
+const setupSkippedKey = (pid = ctx.pid) => 'dhf-setup-skipped:' + pid;
+function isSetupHidden(pid = ctx.pid) {
+  try { return localStorage.getItem(setupHiddenKey(pid)) === '1'; } catch { return false; }
+}
+function setSetupHidden(value, pid = ctx.pid) {
+  try { if (value) localStorage.setItem(setupHiddenKey(pid), '1'); else localStorage.removeItem(setupHiddenKey(pid)); } catch {}
+}
+function getSetupSkipped(pid = ctx.pid) {
+  try { return new Set(JSON.parse(localStorage.getItem(setupSkippedKey(pid)) || '[]')); } catch { return new Set(); }
+}
+function setSetupSkipped(stepKey, skipped = true, pid = ctx.pid) {
+  const set = getSetupSkipped(pid);
+  if (skipped) set.add(stepKey); else set.delete(stepKey);
+  try { localStorage.setItem(setupSkippedKey(pid), JSON.stringify([...set])); } catch {}
+}
+function requiredSetupMissing() {
+  const d = ctx.project?.details, p = ctx.project?.provenance;
+  if (!d || !p) return false;
+  return !d.name || !d.release || (!p.fetched_at && !p.uploads);
+}
+function finishSetupBanner() {
+  if (!requiredSetupMissing() || isSetupHidden()) return null;
+  const d = ctx.project.details, p = ctx.project.provenance;
+  const missing = [];
+  if (!d.name || !d.release) missing.push('project details');
+  if (!p.fetched_at && !p.uploads) missing.push('a requirements source (Azure DevOps or uploaded files)');
+  return h('section', {class: 'section setup-banner', 'aria-label': 'Finish setting up'},
+    h('div', {},
+      h('h2', {text: 'Finish setting up'}),
+      h('p', {text: 'Still needed: ' + missing.join(' and ') + '. Complete the guided setup so this project can draft and trace documents.'})),
+    h('div', {class: 'actions'},
+      link(at('setup'), 'Continue setup', 'btn primary'),
+      btn('Hide', () => { setSetupHidden(true); render(false); }, 'quiet')));
+}
+let setupReqChoice = null, setupFetchSummary = null;
+async function setupPage(sub) {
+  const [settings, {repos}] = await Promise.all([api(base() + '/settings'), api(base() + '/github/repos')]);
+  const d = ctx.project.details, p = ctx.project.provenance;
+  const rows = Object.fromEntries(settings.github.map(r => [r.slot, r]));
+  const connection = settings.connections.find(c => c.document_type === null);
+  const skipped = getSetupSkipped();
+  const doneMap = {
+    project: Boolean(d.name && d.release),
+    requirements: Boolean(p.fetched_at || p.uploads > 0),
+    ai: Boolean(rows.copilot?.mask),
+    code: Boolean(repos.some(r => r.fetched)),
+    ready: Boolean(d.name && d.release && (p.fetched_at || p.uploads > 0))
+  };
+  const stepState = key => doneMap[key] ? 'Done' : skipped.has(key) ? 'Skipped' : 'To do';
+  let index = SETUP_STEPS.findIndex(s => s.key === sub);
+  if (index < 0) index = 0;
+  const step = SETUP_STEPS[index];
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const stepper = h('nav', {class: 'stepper setup-stepper', 'aria-label': 'Project setup steps'},
+    SETUP_STEPS.map((s, i) => {
+      const st = stepState(s.key);
+      const isDone = st === 'Done', isSkipped = st === 'Skipped';
+      return h('a', {href: at('setup/' + s.key), class: isDone ? 'done' : isSkipped ? 'skipped' : null, 'aria-current': i === index ? 'step' : null},
+        h('span', {class: 'n', 'aria-hidden': 'true'}, isDone ? icon(CHECK, 14) : String(i + 1)),
+        h('span', {class: 'grow'},
+          h('b', {text: s.title}),
+          h('small', {text: st})));
+    }));
+  const stepHeader = h('div', {class: 'setup-head'},
+    h('span', {class: 'setup-progress', text: 'Step ' + (index + 1) + ' of ' + SETUP_STEPS.length}),
+    h('h2', {id: 'setup-step-heading', tabindex: '-1', 'data-autofocus': 'step', text: step.title + (step.optional && step.key !== 'requirements' ? ' (optional)' : '')}),
+    h('p', {text: step.what + ' ' + step.why}));
+
+  let body;
+  if (step.key === 'project') {
+    body = section('Project details', doneMap.project ? 'Done' : 'Required', projectForm(d, () => render(false)));
+  } else if (step.key === 'requirements') {
+    if (!setupReqChoice) setupReqChoice = connection ? 'azure' : p.uploads ? 'upload' : skipped.has('requirements') ? 'later' : 'azure';
+    const choices = [
+      ['azure', 'Azure DevOps (recommended)', 'Best when your team tracks work items in Azure DevOps. Read-only.'],
+      ['upload', 'Upload files', 'Add Word files, requirement exports or test results from this computer.'],
+      ['later', 'Decide later', 'Skip connecting requirements for now and explore the workspace first.']
+    ];
+    const switcher = h('div', {class: 'setup-choices', role: 'group', 'aria-label': 'Requirements source choice'},
+      choices.map(([k, title, desc]) => h('button', {type: 'button', class: 'setup-choice', 'aria-pressed': String(setupReqChoice === k),
+        onclick: () => { setupReqChoice = k; render(false); }}, h('b', {text: title}), h('small', {text: desc}))));
+    let panel;
+    if (setupReqChoice === 'azure') {
+      const fetchedNote = setupFetchSummary ? note(setupFetchSummary, 'ok')
+        : (p.fetched_at && connection ? note('Requirements were read from ' + connection.project_name + ' on ' + when(p.fetched_at) + '.', 'ok') : null);
+      panel = section('Azure DevOps connection', 'read-only',
+        settings.encryption_configured ? null : note('Saving a PAT needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
+        fetchedNote,
+        connectionForm(null, connection, () => render(false), {
+          showFetch: true, prefix: 'setup-c-',
+          onFetched: (_res, summary) => { setupFetchSummary = summary; setSetupSkipped('requirements', false); }
+        }));
+    } else if (setupReqChoice === 'upload') {
+      const profile = ctx.session.profile;
+      const docRows = DOCS.filter(x => profile.documents[x]).map(x => {
+        const info = profile.documents[x];
+        const needed = info.inputs.map(r => profile.inputs[r]?.label || r).join(', ');
+        return h('li', {},
+          h('span', {}, h('strong', {text: info.title + ' (' + SHORT[x] + ')'}), h('div', {class: 'help', text: 'Upload: ' + needed})),
+          link(at('documents/' + x + '/inputs'), 'Open Inputs', 'btn'));
+      });
+      panel = section('Upload document files', p.uploads ? plural(p.uploads, 'file') + ' uploaded' : 'Choose a document',
+        h('p', {class: 'lead', text: 'Accepted formats: ' + (ctx.session.file_types || []).join(', ') + '. Open a document\'s Inputs step to upload its files.'}),
+        p.uploads ? note('Uploaded ' + plural(p.uploads, 'file') + ' so far.', 'ok') : null,
+        h('ul', {class: 'rows'}, docRows));
+    } else {
+      panel = section('Decide later', 'Set up anytime',
+        h('p', {class: 'lead', text: 'You can connect Azure DevOps or upload document files whenever you are ready from the Inputs section in the sidebar.'}),
+        h('div', {class: 'actions'}, btn('Skip for now and continue', () => { setSetupSkipped('requirements', true); location.hash = at('setup/ai'); }, 'primary')));
+    }
+    body = [switcher, panel];
+  } else if (step.key === 'ai') {
+    const cp = rows.copilot?.checked?.copilot;
+    const main = allowanceMain(cp?.allowance);
+    body = [
+      settings.encryption_configured ? null : note('Saving a token needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
+      main ? note('GitHub Copilot allowance: ' + allowanceText(main), 'ok') : null,
+      tokenCard('copilot', rows)
+    ];
+  } else if (step.key === 'code') {
+    body = [
+      settings.encryption_configured ? null : note('Saving a token needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
+      tokenCard('repositories', rows),
+      repoSection(repos, rows)
+    ];
+  } else {
+    const checklist = [
+      {key: 'project', label: 'Project details', detail: d.name && d.release ? d.name + ' · Release ' + d.release : 'Name and release missing', laterLabel: 'Settings', laterHref: at('settings/project')},
+      {key: 'requirements', label: 'Requirements', detail: p.fetched_at ? 'Read from Azure DevOps (' + when(p.fetched_at) + ')' : p.uploads ? plural(p.uploads, 'file') + ' uploaded' : 'Not connected yet', laterLabel: 'Azure DevOps', laterHref: at('azure')},
+      {key: 'ai', label: 'AI drafting', detail: rows.copilot?.mask ? 'GitHub Copilot token saved' : 'Using offline rules', laterLabel: 'GitHub', laterHref: at('github')},
+      {key: 'code', label: 'Code from GitHub', detail: repos.some(r => r.fetched) ? plural(repos.filter(r => r.fetched).length, 'repository', 'repositories') + ' read' : repos.length ? plural(repos.length, 'repository', 'repositories') + ' added (not read yet)' : 'No repositories connected', laterLabel: 'GitHub', laterHref: at('github')}
+    ];
+    const profile = ctx.session.profile;
+    const readyDoc = ctx.project.documents.find(doc => !doc.future && doc.stage === 'inputs_ready') || ctx.project.documents.find(doc => doc.type === 'sad');
+    const firstHref = at('documents/' + (readyDoc?.type || 'sad'));
+    const cards = h('div', {class: 'doc-grid'}, ctx.project.documents.filter(doc => profile.documents[doc.type]).map(doc => {
+      const c = compact(doc);
+      const [, , title, label] = docMark(c);
+      const needs = profile.documents[doc.type].inputs.map(r => profile.inputs[r]?.label || r).join(', ');
+      return h('a', {class: 'doc-card', href: at('documents/' + doc.type), title: doc.title + ': ' + title},
+        h('span', {class: 'code'}, SHORT[doc.type], h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
+        h('span', {class: 'title', text: doc.title}),
+        h('span', {class: 'setup-doc-needs', text: 'Needs: ' + needs}),
+        h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not drafted'})));
+    }));
+    body = [
+      section('Setup checklist', null, h('ul', {class: 'rows'}, checklist.map(item => {
+        const st = stepState(item.key);
+        const tone = st === 'Done' ? 'ok' : '';
+        return h('li', {},
+          h('span', {}, h('strong', {text: item.label}), h('div', {class: 'help'}, item.detail, st !== 'Done' ? [' · Set up later at ', h('a', {href: item.laterHref, text: item.laterLabel})] : null)),
+          h('span', {class: 'badge ' + tone, text: st}));
+      }))),
+      section('Documents in this project', 'choose one to begin', cards),
+      h('div', {class: 'actions'}, link(firstHref, 'Draft your first document', 'btn primary'), link(at('overview'), 'Go to Overview', 'btn quiet'))
+    ];
+  }
+
+  const prev = SETUP_STEPS[index - 1], next = SETUP_STEPS[index + 1];
+  const skipBtn = step.optional && !doneMap[step.key] && next
+    ? btn('Skip for now', () => { setSetupSkipped(step.key, true); location.hash = at('setup/' + next.key); }, 'quiet')
+    : null;
+  const nav = h('div', {class: 'step-nav'},
+    prev ? link(at('setup/' + prev.key), 'Back: ' + prev.title, 'btn quiet') : h('span'),
+    h('div', {class: 'actions'}, skipBtn,
+      next ? btn('Next: ' + next.title, () => { if (doneMap[step.key]) setSetupSkipped(step.key, false); location.hash = at('setup/' + next.key); }, 'primary') : null));
+
+  return [
+    head('Setup guide', 'Set up ' + (d.name || ctx.pid) + ' step by step. You can come back to this guide at any time from the sidebar.'),
+    stepper, shown, stepHeader, h('div', {class: 'step-body'}, body), nav
+  ];
 }
 const STAGE_TONE = {no_inputs: '', inputs_ready: 'primary', draft: 'warn', in_review: 'warn', ready: 'primary', approved: 'ok'};
 function documentCards() {
@@ -586,7 +787,7 @@ function projectForm(details, onSaved) {
       }
       const saved = await api('/api/projects', send('POST', value));
       await loadProjects();
-      location.hash = at('overview', saved.id);
+      location.hash = at('setup', saved.id);
     }, error => say(status, error.message, 'error'));
   }}, h('div', {class: 'fields'}, fields), status, h('div', {class: 'actions'}, submit, details ? null : link('#/projects', 'Cancel', 'btn quiet')));
   return form;

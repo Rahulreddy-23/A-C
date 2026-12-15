@@ -413,4 +413,22 @@ main{padding:18px 16px 48px}
 .outline-list{display:grid;gap:4px;margin-bottom:12px;font-size:13.5px}
 .outline-list li{padding:3px 0;border-bottom:1px solid var(--line-soft)}
 .outline-list li:last-child{border-bottom:0}
-@media(max-width:1000px){.graph-wrap{grid-template-columns:1fr}.inspector{position:static;max-height:none}.repo-form{grid-template-columns:1fr}.repo-form>.btn{margin-top:0;justify-self:start}}
+/* setup guide */
+.setup-banner{border-left:3px solid var(--primary);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px}
+.setup-banner h2{font-size:15px;font-weight:650;margin-bottom:4px}
+.setup-banner p{color:var(--muted);max-width:72ch}
+.setup-stepper{grid-template-columns:repeat(5,minmax(0,1fr));margin:0}
+.setup-stepper .skipped .n{background:var(--sunken);color:var(--muted)}
+.setup-progress{font-size:12.5px;font-weight:600;color:var(--link);text-transform:uppercase;letter-spacing:.04em}
+.setup-head{display:grid;gap:6px;margin-bottom:4px}
+.setup-head h2{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.setup-head h2:focus{outline:none}
+.setup-head p{color:var(--muted);max-width:78ch}
+.setup-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.setup-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;cursor:pointer;transition:border-color .12s,background-color .12s}
+.setup-choice:hover{border-color:var(--control);background:var(--sunken)}
+.setup-choice[aria-pressed=true]{border-color:var(--primary);background:var(--tint);box-shadow:inset 0 0 0 1px var(--primary)}
+.setup-choice b{font-weight:650}
+.setup-choice small{color:var(--muted);font-size:12.5px;line-height:1.4}
+.setup-doc-needs{font-size:12.5px;color:var(--muted);line-height:1.4}
+@media(max-width:1000px){.graph-wrap{grid-template-columns:1fr}.inspector{position:static;max-height:none}.repo-form{grid-template-columns:1fr}.repo-form>.btn{margin-top:0;justify-self:start}.setup-choices{grid-template-columns:1fr}.setup-stepper{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.setup-stepper small{display:block}}

@@ -449,3 +449,18 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - Requirements whose Azure DevOps item carries GitHub links change once, at the first fetch after this update, so drafts citing them go stale once. The links are never sent to the model.
   - Reading, removing and drafting take turns on the project lock, so a draft never sees half a read and a removed repository leaves no evidence or index rows behind.
 
+
+## ADR-054 — AI questions, version history and existing-document review (2026-12-15)
+
+- **Context:** Reviewers need the AI to ask when evidence is missing rather than guess, need answers to become cited evidence that redraft only the affected sections, need a single timeline explaining every change and why it happened, and need a mode to review an existing Word document into a tracked-change copy and clean final version.
+- **Decision:**
+  - **Model and rule questions (`claims.v2`, `specs/rules/questions.yaml`):** Drafting prompts opt in to `claims.v2` with an optional `questions[]` array (capped at 3 per section; any question naming an ID outside the evidence pack is dropped without blocking readiness). Rule questions Q01–Q05 cover empty human sections, sFMEA units without safety class, FTS code candidates, review findings marked *Needs clarification*, and unknown IDs found in code.
+  - **Answers as cited evidence:** Each answer is stored per project with actor and timestamp and enters the document graph as a `review` artifact (`ANS-<n>`, `system: derived`, `url: workspace://answers/<n>`, revision = content hash). `section_pack()` places matching section answers at the front of evidence and includes their numbers in `source_numbers`. `impact()` marks a section stale with cause `section_input` when an answer targets `answers_section`, so Apply answers redrafts only those sections. Confirming a Q03 code candidate adds a `human_confirmed` `implements` link.
+  - **Version history and Changes timeline:** Every draft and update archives `history/v<N>.md` and `v<N>.manifest.json` and records a `document_events` row. `timeline()` merges document events, Azure fetches, GitHub repository reads and eQMS approvals newest-first, and `version_redline()` attaches per-section impact reasons (answer ID + author, revision transition, or finding).
+  - **Existing-document review mode (narrows ADR-046):** ADR-046's "no original bytes on disk" is narrowed strictly for review-mode `.docx` uploads: original `.docx` files and derived review copies (`redline`, `reviewed`, `final`) are stored encrypted at rest with `APP_ENCRYPTION_KEY` (Fernet) in `original_documents`. Nothing decrypted is written outside a request-scoped temporary directory that is immediately removed.
+  - **Tracked-change Word engine (`src/dhf/render/redline_docx.py`):** Adapted from the reference application's `Redliner` (`doc-review-app/backend/app/redline.py`) with credit to that implementation. Approved deterministic findings (`specs/rules/review_existing.yaml`) are written as genuine `w:ins`/`w:del` revisions and Word comments by `DHF Assistant (AI review)` with Track Changes enabled. Unplaceable anchors are reported explicitly. Finalize checks for unrelated uploads (requiring explicit confirmation) and accepts all remaining revisions and strips all comments into `<doc>_FINAL_v<N>.docx`.
+- **Consequences:**
+  - All prompt text, question templates and finding templates remain data in `specs/`.
+  - Answers and review decisions never write to Azure DevOps or GitHub.
+  - Review mode requires `APP_ENCRYPTION_KEY` to store and process encrypted `.docx` originals.
+  - `lxml` (already installed via `python-docx`) is used directly in `src/dhf/render/redline_docx.py` for OOXML revision inspection and acceptance.

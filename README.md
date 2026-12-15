@@ -137,6 +137,8 @@ It opens on **Projects**: one row per project and one cell per document (SAD, SD
 | **GitHub** | The Copilot token for AI drafting and the repository token for code, with their checks, expiry and GitHub's monthly Copilot allowance. Under **Repositories**, add `owner/name` and select **Read now**: code, docs, commits and merged pull requests become cited evidence at one pinned commit. GitHub is only read. |
 | **Traceability** | **Graph** shows one requirement, file or test and everything that traces to it, code included; select a card to see its source and why each link exists. Check coverage in a filterable RTM and gaps grouped by what is missing. Export the RTM as CSV. |
 | **Review** | Accept or reject AI suggestions one at a time or in bulk with one rationale, write the sections only people can write, see tracked changes, and record the eQMS approval. |
+| **Questions** | Answer rule-based and AI-asked questions (`Q01`–`Q05`, `claims.v2`). Answers become cited `ANS-<n>` evidence and **Apply answers** redrafts only their sections. |
+| **Changes** | Chronological timeline of Azure reads, repository reads, drafts, applied answers, review decisions, tracked-change copies, finalizations and eQMS approvals, with per-section redlines and reasons. |
 | **Settings** | Choose Offline rules or GitHub Copilot for drafting, see the credits left, and edit or archive the project. |
 
 ### Document inputs
@@ -167,6 +169,29 @@ Drafts are saved under `out/workspaces/<project-id>/<document>/drafts/`. After e
 - **Update draft** redrafts only the stale sections, and the Word file shows the changes as tracked changes.
 - **After a release change,** **Update draft** redrafts every section. **Redraft from scratch** does the same on demand, as a new version.
 - **Approval:** a recorded eQMS reference makes that version the baseline. A later change needs approval again.
+
+### Questions
+
+When required human inputs are empty, a unit lacks a safety class, a requirement has an unlinked code candidate, a review finding needs clarification, or an AI section lacks evidence (`claims.v2`), the workspace asks a question instead of guessing.
+
+- Open questions appear in the top bar (with an orange badge when any are open) and on **Work → Questions**, grouped by document and section.
+- Each answer is saved with who answered and when, and enters the evidence graph as `ANS-<n>`.
+- Selecting **Apply answers** writes `Q01` answers into their human sections and triggers a selective redraft of only the sections targeted by other answers, keeping all other sections byte-identical.
+- Confirming a `Q03` code candidate adds a `human_confirmed` `implements` link to the traceability graph.
+
+### Changes
+
+**Work → Changes** shows a day-grouped timeline combining Azure DevOps fetches, GitHub repository reads, draft updates, applied answers, review decisions, redline copies, finalizations and eQMS approvals. Every draft version is archived under `history/v<N>.md` and `v<N>.manifest.json`; expanding a draft entry renders its per-section redline alongside the specific causes (for example `Answer ANS-3 by peer` or `SRS-012 revision 1 → 2`).
+
+### Review an existing document
+
+Each document page offers a mode switch: **Write a draft | Review an existing document**.
+
+1. **Inputs:** Upload an existing `.docx` (`existing_<doc>`). The original bytes are stored encrypted at rest with `APP_ENCRYPTION_KEY`; the page displays its heading outline, table count and referenced IDs. Switching the target resets open findings.
+2. **Requirements:** Review or refresh the Azure DevOps snapshot and uploaded requirement files.
+3. **Gap review:** Inspect deterministic findings (missing template sections, requirement coverage Covered/Partial/Missing, unknown IDs, placeholders such as `TBD`/`TODO`, missing components/code files and SSTR totals). Approve, reject or mark findings *Needs clarification* (which creates a `Q04` question) in bulk with one rationale, or add manual find-and-replace edits.
+4. **Redline:** Write approved findings into a tracked-change copy (`DHF Assistant (AI review)`, Track Changes enabled, Word comments citing finding and evidence), preview insertions/deletions in the browser and download the `.docx`.
+5. **Finalize:** Upload the Word-reviewed copy to inspect remaining open revisions and comments, then finalize with confirmation to accept remaining changes and strip comments into `<doc>_FINAL_v<N>.docx`. Nothing decrypted stays on disk outside a short-lived temporary directory.
 
 ### Access and tokens
 

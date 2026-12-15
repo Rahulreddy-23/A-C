@@ -746,3 +746,26 @@ Deviations: the graph uses fixed columns by kind with native scrolling instead o
 
 Known issues: code the authors did not tag does not link; suggested links arrive with the AI questions in the next PR. Pending live verification: reading a real GitHub repository with a real token (tests use mocked GitHub only).
 
+
+### AI questions, Changes timeline and existing-document review — 2026-12-15
+
+The third of three PRs (ADR-054). The model can ask questions when evidence is missing, answers become cited evidence that selectively redraft only their sections, every change is visible on a timeline with per-section reasons, and existing Word documents can be reviewed into tracked-change copies and clean final versions.
+
+- **AI and rule questions (`claims.v2`, `specs/rules/questions.yaml`):** Opt-in prompts validate `questions[]` (max 3 per section, unknown IDs dropped). Rule questions Q01–Q05 plus model questions are stored per project without duplicating on refresh. Answers become `ANS-<n>` `review` artifacts; `Apply answers` writes Q01 into human sections and redrafts only sections targeted by answers. Confirming Q03 adds a `human_confirmed` `implements` link.
+- **Questions UI and top-bar panel:** `#/p/<p>/questions` grouped by document → section with Open/Answered/Applied filters and **Apply answers**, plus a top-bar Questions button (orange badge when open > 0) showing the first 5 open questions.
+- **Version history and Changes timeline:** Every draft archives `history/v<N>.md` and `v<N>.manifest.json` and logs a `document_events` row. `#/p/<p>/changes` merges document events, Azure fetches, GitHub reads and eQMS approvals newest-first, with expandable per-section redlines and causes.
+- **Review an existing document:** Original `.docx` files and derived copies (`redline`, `reviewed`, `final`) are stored encrypted with `APP_ENCRYPTION_KEY`. Deterministic findings (`specs/rules/review_existing.yaml`) cover missing template sections, requirement coverage, unknown IDs, placeholders, missing components/code and SSTR totals, with bulk decisions, manual find-and-replace and Q04 clarification links. `src/dhf/render/redline_docx.py` (adapted from the reference `redline.py`) writes genuine Word tracked changes and comments, inspects open revisions, and accepts all revisions cleanly on finalize.
+
+Focused test evidence (full suite run recorded after deferred PR1/PR2 minor fixes):
+
+```text
+uv run pytest -q tests/test_questions.py tests/test_workspace_questions.py tests/test_impact.py  →  17 passed in 32.01s
+uv run pytest -q tests/test_workspace_changes.py -k "not routes"  →  3 passed in 3.36s
+uv run pytest -q tests/test_redline_docx.py tests/test_review_existing.py  →  9 passed in 1.94s
+uv run pytest -q tests/test_workspace_app.py -k "page or review_mode"  →  3 passed in 0.46s
+node --check specs/render/workspace/app.js  →  OK (exit 0)
+uv run ruff check --extend-exclude='Frontend Proj' .  →  All checks passed!
+uv run ruff format --check --extend-exclude='Frontend Proj' .  →  161 files already formatted
+```
+
+Known issues / left for review: interactive browser checks at 1440/760 light/dark and final leak scan/push/PR are left for review.

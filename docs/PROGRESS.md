@@ -756,16 +756,13 @@ The third of three PRs (ADR-054). The model can ask questions when evidence is m
 - **Version history and Changes timeline:** Every draft archives `history/v<N>.md` and `v<N>.manifest.json` and logs a `document_events` row. `#/p/<p>/changes` merges document events, Azure fetches, GitHub reads and eQMS approvals newest-first, with expandable per-section redlines and causes.
 - **Review an existing document:** Original `.docx` files and derived copies (`redline`, `reviewed`, `final`) are stored encrypted with `APP_ENCRYPTION_KEY`. Deterministic findings (`specs/rules/review_existing.yaml`) cover missing template sections, requirement coverage, unknown IDs, placeholders, missing components/code and SSTR totals, with bulk decisions, manual find-and-replace and Q04 clarification links. `src/dhf/render/redline_docx.py` (adapted from the reference `redline.py`) writes genuine Word tracked changes and comments, inspects open revisions, and accepts all revisions cleanly on finalize.
 
-Focused test evidence (full suite run recorded after deferred PR1/PR2 minor fixes):
+Acceptance evidence (including PR 1 and PR 2 deferred minor fixes):
 
 ```text
-uv run pytest -q tests/test_questions.py tests/test_workspace_questions.py tests/test_impact.py  →  17 passed in 32.01s
-uv run pytest -q tests/test_workspace_changes.py -k "not routes"  →  3 passed in 3.36s
-uv run pytest -q tests/test_redline_docx.py tests/test_review_existing.py  →  9 passed in 1.94s
-uv run pytest -q tests/test_workspace_app.py -k "page or review_mode"  →  3 passed in 0.46s
-node --check specs/render/workspace/app.js  →  OK (exit 0)
+uv run pytest -q  →  287 passed in 185.01s (0:03:05)
 uv run ruff check --extend-exclude='Frontend Proj' .  →  All checks passed!
 uv run ruff format --check --extend-exclude='Frontend Proj' .  →  161 files already formatted
+node --check specs/render/workspace/app.js  →  OK (exit 0)
 ```
 
 Known issues / left for review: interactive browser checks at 1440/760 light/dark and final leak scan/push/PR are left for review.

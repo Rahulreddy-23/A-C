@@ -213,10 +213,21 @@ def code_file(
         if (found := keyword.search(note))
         for token in dict.fromkeys(ids.findall(found.group("ids")))
     ]
+    size = mapping["chunk_lines"]
     if spans:
-        chunks = [chunk(id, repo, lines, a, b) for a, b in spans]
+        covered: list[tuple[int, int]] = []
+        cursor = 1
+        for a, b in sorted(spans):
+            if cursor < a:
+                for start in range(cursor, a, size):
+                    covered.append((start, min(start + size - 1, a - 1)))
+            covered.append((a, b))
+            cursor = max(cursor, b + 1)
+        if cursor <= len(lines):
+            for start in range(cursor, len(lines) + 1, size):
+                covered.append((start, min(start + size - 1, len(lines))))
+        chunks = [chunk(id, repo, lines, a, b) for a, b in covered]
     else:
-        size = mapping["chunk_lines"]
         chunks = [
             chunk(id, repo, lines, a, min(a + size - 1, len(lines)))
             for a in range(1, len(lines) + 1, size)

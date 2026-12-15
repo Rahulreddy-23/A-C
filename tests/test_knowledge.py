@@ -460,3 +460,19 @@ def test_manifest_never_stores_index_path(tmp_path) -> None:
     sad = generate_document("sad", ingest_fixtures(), params, out=tmp_path / "out", llm=llm)
     assert KNOWLEDGE_PARAM not in sad["manifest"]["params"]
     assert path not in json.dumps(sad["manifest"])
+
+
+def test_module_level_python_code_is_chunked() -> None:
+    src = (
+        b"MAX_OCCLUSION_KPA = 120\n"
+        b"SAFETY_STATES = ('IDLE', 'LATCHED')\n\n"
+        b"def check_limit(value: int) -> bool:\n"
+        b"    return value <= MAX_OCCLUSION_KPA\n"
+    )
+    unpacked, _ = unpack(tarball({"kestrel/limits.py": src}), mapping(), [])
+    built = build_knowledge(
+        REPO, "https://github.com", SHA, "main", unpacked, [], [], mapping(), AT
+    )
+    texts = [c["text"] for c in built["chunks"] if c["artifact"].endswith("/kestrel/limits.py")]
+    assert any("SAFETY_STATES" in t for t in texts)
+    assert any("def check_limit" in t for t in texts)

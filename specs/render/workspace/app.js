@@ -242,7 +242,9 @@ function paintTop() {
   const qData = ctx.questions || {questions: [], counts: {open: 0}};
   const qOpen = qData.counts?.open || 0;
   const openList = (qData.questions || []).filter(q => q.status === 'open');
-  $('q-btn').setAttribute('aria-label', qOpen ? plural(qOpen, 'open question') : 'Questions');
+  const qLabel = qOpen ? plural(qOpen, 'open question') : 'Questions';
+  $('q-btn').setAttribute('aria-label', qLabel);
+  $('q-btn').title = qLabel;
   $('q-btn').replaceChildren(...[icon(ICON.questions, 14), h('span', {text: 'Questions'}),
     qOpen ? h('span', {class: 'badge needs', text: String(qOpen)}) : null].filter(Boolean));
   $('q-menu').replaceChildren(...[

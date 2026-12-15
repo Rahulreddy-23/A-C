@@ -116,6 +116,8 @@ def test_workspace_page_routes_exist_and_load_nothing_external() -> None:
     assert "questions:" in page and 'id="q-pop"' in page and 'id="q-btn"' in page
     assert "changes:" in page and "Review an existing document" in page
     assert "existing-inputs" in page and "existing-gaps" in page and "existing-finalize" in page
+    assert "@media (max-width:1160px)" in page and "@media (max-width:960px)" in page
+    assert ".chip>span:not(.badge)" in page
     script = re.search(r"<script>(.*?)</script>", page, re.S)
     assert script and ".innerHTML" not in script[1]  # evidence text is always set as text
 

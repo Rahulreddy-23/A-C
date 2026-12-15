@@ -212,8 +212,14 @@ def test_repositories_slot_can_reuse_the_copilot_token(workspace) -> None:
 
 def test_check_copilot_reports_clearance_and_allowance(workspace, monkeypatch) -> None:
     allowance = {
-        "premium": {"included": 300, "used": 12, "unlimited": False},
-        "reset": "2027-01-01",
+        "premium_interactions": {
+            "included": 300,
+            "used": 12,
+            "remaining_percent": 96.0,
+            "unlimited": False,
+            "overage": 0,
+            "reset": "2027-01-01",
+        }
     }
     monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: "f" * 64)
     monkeypatch.setattr(copilot, "copilot_allowance", lambda token: allowance)
@@ -224,6 +230,14 @@ def test_check_copilot_reports_clearance_and_allowance(workspace, monkeypatch) -
     result = workspace.check_copilot("owner")["checked"]["copilot"]
     assert result["ok"] and result["cleared"] and result["fingerprint"] == "f" * 64
     assert result["allowance"] == allowance
+    assert set(result["allowance"]["premium_interactions"]) == {
+        "included",
+        "used",
+        "remaining_percent",
+        "unlimited",
+        "overage",
+        "reset",
+    }
 
     def offline(token: str) -> dict:
         raise ValueError("Could not reach GitHub Copilot (ConnectError)")

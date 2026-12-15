@@ -27,7 +27,7 @@ const TYPES = {
   risk_control: 'Risk control', hazard: 'Hazard', defect: 'Defect', review: 'Review', action_item: 'Action item',
   adr: 'Architecture decision', soup: 'SOUP', document_section: 'Document section'
 };
-const ctx = {session: null, projects: [], pid: null, project: null};
+const ctx = {session: null, projects: [], pid: null, project: null, questions: null};
 let view = 0, busy = false, flash = null;
 
 function h(tag, props, ...children) {
@@ -62,6 +62,8 @@ const ICON = {
   github: 'M5 2.75v7M5 10.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5M11 2.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5M11 5.75c0 3.25-6 1.75-6 4.5',
   traceability: 'M4 4.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M12 9.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M4 14.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M5.5 4l5 3M5.5 12l5-3',
   review: 'M3 2.5h10v11H3zM5.5 8.2l1.8 1.8 3.2-3.5',
+  questions: 'M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12M6.2 6.2a1.8 1.8 0 0 1 3.5.6c0 1.2-1.7 1.5-1.7 2.4M8 11.6h.01',
+  changes: 'M8 3.5v4.5l3 2M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12',
   settings: 'M2.5 4.5h11M2.5 11.5h11M10.5 3v3M5.5 10v3',
   moon: 'M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z',
   sun: 'M8 5.25a2.75 2.75 0 1 0 0 5.5a2.75 2.75 0 1 0 0-5.5M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9',
@@ -143,8 +145,8 @@ async function act(button, fn, onError) {
 }
 
 /* shell */
-const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'settings'];
-const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', settings: 'Settings'};
+const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'questions', 'changes', 'settings'];
+const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', questions: 'Questions', changes: 'Changes', settings: 'Settings'};
 // Project pages carry their project in the address (#/p/<project>/<page>/<tab>), so Back,
 // bookmarks and shared links always open the same project.
 function route() {
@@ -182,6 +184,7 @@ function paintRail() {
     const d = ctx.project.details, profile = ctx.session.profile.documents;
     const docs = Object.fromEntries(ctx.project.documents.map(x => [x.type, compact(x)]));
     const open = Object.values(docs).reduce((n, x) => n + x.blockers, 0);
+    const qOpen = ctx.questions?.counts?.open || 0;
     $('rail').replaceChildren(
       h('a', {href: '#/projects', class: 'back'}, icon(BACK, 14), 'All projects'),
       h('div', {class: 'rail-project'}, h('strong', {text: d.name || ctx.pid}), h('span', {text: [d.product, d.release ? 'Release ' + d.release : 'No release set'].filter(Boolean).join(' · ')})),
@@ -199,6 +202,8 @@ function paintRail() {
       h('h2', {text: 'Work'}),
       navLink('traceability', 'Traceability', 'traceability'),
       navLink('review', 'Review', 'review', open ? h('span', {class: 'mark needs', title: plural(open, 'review blocker'), text: String(open)}) : null),
+      navLink('questions', 'Questions', 'questions', qOpen ? h('span', {class: 'mark needs', title: plural(qOpen, 'open question'), text: String(qOpen)}) : null),
+      navLink('changes', 'Changes', 'changes'),
       h('h2', {text: 'Project'}),
       navLink('settings', 'Settings', 'settings'));
   }
@@ -222,6 +227,9 @@ function paintTop() {
   $('data-class').className = 'class' + (p?.artifacts && !p.synthetic ? ' confidential' : '');
   const chip = $('ai-chip');
   chip.hidden = !p;
+  const qPop = $('q-pop');
+  qPop.hidden = !p;
+  qPop.open = false;
   if (!p) return;
   const copilot = p.provider === 'copilot';
   const name = copilot ? 'Copilot' + (p.ai_login ? ' · @' + p.ai_login : '') : AI_NAME[p.provider] || p.provider;
@@ -231,6 +239,19 @@ function paintTop() {
   const low = main && !main.unlimited && main.left <= main.included * 0.1;
   chip.replaceChildren(...[icon(ICON.spark, 14), h('span', {text: 'AI · '}), name,
     main && !main.unlimited ? h('span', {class: 'chip-count' + (low ? ' low' : ''), text: main.left.toLocaleString() + ' left'}) : null].filter(Boolean));  // replaceChildren would print null
+  const qData = ctx.questions || {questions: [], counts: {open: 0}};
+  const qOpen = qData.counts?.open || 0;
+  const openList = (qData.questions || []).filter(q => q.status === 'open');
+  $('q-btn').setAttribute('aria-label', qOpen ? plural(qOpen, 'open question') : 'Questions');
+  $('q-btn').replaceChildren(...[icon(ICON.questions, 14), h('span', {text: 'Questions'}),
+    qOpen ? h('span', {class: 'badge needs', text: String(qOpen)}) : null].filter(Boolean));
+  $('q-menu').replaceChildren(...[
+    h('div', {class: 'q-menu-head'}, h('span', {text: (ctx.project.details.name || ctx.pid) + ' · Open questions'}), h('span', {class: 'num', text: String(qOpen)})),
+    ...(openList.length ? openList.slice(0, 5).map(q => h('a', {class: 'q-menu-item', href: at('questions'), onclick: () => { qPop.open = false; }},
+      h('small', {text: (q.document ? SHORT[q.document] || q.document.toUpperCase() : 'Project-wide') + (q.section ? ' · ' + q.section : '')}),
+      h('span', {text: q.text}))) : [h('p', {class: 'muted', style: 'padding:8px 10px', text: 'No open questions.'})]),
+    h('div', {class: 'q-menu-foot'}, h('a', {href: at('questions'), class: 'btn quiet', text: openList.length > 5 ? 'View all ' + openList.length + ' open questions' : 'Open Questions page', onclick: () => { qPop.open = false; }}))
+  ].filter(Boolean));
 }
 async function loadProjects() { ctx.projects = (await api('/api/projects')).projects; }
 const CHEVRON = 'M4 6l4 4 4-4';
@@ -250,6 +271,9 @@ function paintSwitch() {
 }
 function choose(pid) {
   ctx.pid = pid;
+  replacing = null;
+  lastRedlinePreview = null;
+  lastReviewedState = null;
   try { localStorage.setItem('dhf-project', pid); } catch {}
   paintSwitch();
 }
@@ -270,19 +294,22 @@ async function render(focus = true) {
   const main = $('main');
   markRail();
   main.replaceChildren(h('div', {class: 'page'}, h('div', {class: 'skeleton', role: 'status', 'aria-label': 'Loading'}, h('i'), h('i'), h('i'), h('i'), h('i'))));
-  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, settings: settingsPage};
+  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, questions: questionsPage, changes: changesPage, settings: settingsPage};
   try {
     if (r.pid) {
       if (!ctx.projects.some(p => p.id === r.pid)) await loadProjects();
       if (!ctx.projects.some(p => p.id === r.pid)) {
-        $('switch').hidden = true; $('ai-chip').hidden = true;  // never leave another project's navigation on screen
+        $('switch').hidden = true; $('ai-chip').hidden = true; $('q-pop').hidden = true;  // never leave another project's navigation on screen
         $('rail').replaceChildren(h('a', {href: '#/projects'}, 'All projects'));
         throw new Error('This project is not on this computer. Open one from All projects.');
       }
       if (r.pid !== ctx.pid) choose(r.pid);
-      ctx.project = await api(base());
+      const [project, questions] = await Promise.all([api(base()), api(base() + '/questions')]);
+      ctx.project = project;
+      ctx.questions = questions;
     } else {
       ctx.project = null;
+      ctx.questions = null;
       await loadProjects();  // the dashboard always shows current document stages
     }
     if (token !== view) return;
@@ -456,12 +483,22 @@ function projectForm(details) {
 
 /* documents */
 const STEPS = [['inputs', 'Inputs'], ['evidence', 'Evidence'], ['draft', 'Draft'], ['review', 'Review'], ['approve', 'Approve']];
+const EXISTING_STEPS = [
+  ['existing-inputs', 'Inputs'], ['existing-requirements', 'Requirements'],
+  ['existing-gaps', 'Gap review'], ['existing-redline', 'Redline'], ['existing-finalize', 'Finalize']
+];
 const STAGE_STEP = {no_inputs: 0, inputs_ready: 2, draft: 3, in_review: 3, ready: 4, approved: 4};
+let lastRedlinePreview = null, lastReviewedState = null;
 async function documentPage(doc, step) {
   if (!DOCS.includes(doc)) doc = 'sad';
   const profile = ctx.session.profile.documents[doc];
   const row = ctx.project.documents.find(d => d.type === doc);
   const future = !!profile.future;
+  const reviewMode = !future && typeof step === 'string' && step.startsWith('existing-');
+  const modeSwitch = !future ? h('div', {class: 'seg mode-switch', role: 'group', 'aria-label': 'Document mode'},
+    h('button', {type: 'button', text: 'Write a draft', 'aria-pressed': String(!reviewMode), onclick: () => { if (reviewMode) location.hash = at('documents/' + doc + '/inputs'); }}),
+    h('button', {type: 'button', text: 'Review an existing document', 'aria-pressed': String(reviewMode), onclick: () => { if (!reviewMode) location.hash = at('documents/' + doc + '/existing-inputs'); }})) : null;
+  if (reviewMode) return existingDocumentPage(doc, step, profile, row, modeSwitch);
   const steps = future ? STEPS.slice(0, 2) : STEPS;
   const reached = Math.min(STAGE_STEP[row?.stage] ?? 0, steps.length - 1);
   let index = steps.findIndex(([key]) => key === step);
@@ -518,7 +555,241 @@ async function documentPage(doc, step) {
     h('div', {}, h('div', {class: 'title-row'}, h('h1', {text: profile.title + ' (' + SHORT[doc] + ')'}), label ? h('span', {class: 'badge ' + tone, text: label}) : null),
       h('p', {text: future ? 'Collect this document\'s inputs now. Drafting it from the browser is not available yet.' : draft ? 'Draft v' + draft.version + ' · generated ' + when(draft.generated_at) + ' with ' + (AI_NAME[draft.model.provider] || draft.model.provider) : 'Inputs, a cited draft, review and approval for this document.'})),
     draft ? h('div', {class: 'actions'}, download(docRoute(doc) + '/files/' + doc + '.docx', 'Word'), download(docRoute(doc) + '/files/' + doc + '.md', 'Markdown', 'btn quiet')) : null);
-  return [title, needsRelease(), stepper, shown, h('div', {class: 'step-body'}, body), nav];
+  return [title, modeSwitch, needsRelease(), stepper, shown, h('div', {class: 'step-body'}, body), nav];
+}
+async function existingDocumentPage(doc, step, profile, row, modeSwitch) {
+  const projectName = ctx.project.details.name || ctx.pid;
+  let index = EXISTING_STEPS.findIndex(([k]) => k === step);
+  if (index < 0) index = 0;
+  const key = EXISTING_STEPS[index][0];
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const [exState, inputs] = await Promise.all([api(docRoute(doc) + '/existing'), api(docRoute(doc) + '/inputs')]);
+  const hasOrig = exState.originals.length > 0 && Boolean(exState.target_id);
+  const redlines = exState.files.filter(f => f.kind === 'redline');
+  const reviewed = exState.files.filter(f => f.kind === 'reviewed');
+  const finals = exState.files.filter(f => f.kind === 'final');
+  const sub = {
+    'existing-inputs': hasOrig ? plural(exState.originals.length, 'Word file') : 'Upload a .docx',
+    'existing-requirements': inputs.snapshot ? plural(inputs.snapshot.requirements, 'requirement') : inputs.uploads.length ? plural(inputs.uploads.length, 'file') : 'Snapshot inputs',
+    'existing-gaps': hasOrig ? 'Deterministic findings' : 'Choose a file first',
+    'existing-redline': redlines.length ? 'v' + redlines[0].version + ' generated' : 'After gap review',
+    'existing-finalize': finals.length ? 'FINAL v' + finals[0].version : reviewed.length ? 'Reviewed uploaded' : 'Upload & finalize'
+  };
+  const stepper = h('nav', {class: 'stepper', 'aria-label': 'Existing document review steps', style: 'grid-template-columns:repeat(5,minmax(0,1fr))'},
+    EXISTING_STEPS.map(([k, label], i) => h('a', {href: at('documents/' + doc + '/' + k), 'aria-current': i === index ? 'step' : null},
+      h('span', {class: 'n', 'aria-hidden': 'true'}, String(i + 1)),
+      h('span', {class: 'grow'}, h('b', {text: label}), h('small', {text: sub[k]})))));
+  let body;
+  if (key === 'existing-inputs') body = existingInputsView(doc, exState, inputs);
+  else if (key === 'existing-requirements') body = existingReqsView(doc, inputs);
+  else if (key === 'existing-gaps') body = hasOrig ? await existingGapsView(doc) : empty('Upload an existing Word document first', 'Add an existing ' + SHORT[doc] + ' (.docx) on the Inputs step to run gap analysis.', link(at('documents/' + doc + '/existing-inputs'), 'Go to Inputs', 'btn primary'));
+  else if (key === 'existing-redline') body = hasOrig ? existingRedlineView(doc, redlines) : empty('Upload an existing Word document first', 'Choose the document and approve findings before generating a tracked-change copy.', link(at('documents/' + doc + '/existing-inputs'), 'Go to Inputs', 'btn primary'));
+  else body = existingFinalizeView(doc, exState.files, redlines, reviewed, finals);
+  const prev = EXISTING_STEPS[index - 1], next = EXISTING_STEPS[index + 1];
+  const nav = h('div', {class: 'step-nav'},
+    prev ? link(at('documents/' + doc + '/' + prev[0]), 'Back: ' + prev[1], 'btn quiet') : h('span'),
+    next ? link(at('documents/' + doc + '/' + next[0]), 'Next: ' + next[1], 'btn primary') : null);
+  const title = head(profile.title + ' (' + SHORT[doc] + ')', projectName + ' · Review an existing Word document: find gaps, apply approved tracked changes, and finalize a clean copy.');
+  return [title, modeSwitch, stepper, shown, h('div', {class: 'step-body'}, body), nav];
+}
+function existingInputsView(doc, exState, inputs) {
+  const status = h('p', {class: 'note'});
+  const role = 'existing_' + doc;
+  const picker = h('input', {type: 'file', accept: '.docx', 'aria-label': 'Upload existing ' + SHORT[doc] + ' (.docx)'});
+  const uploadBtn = h('label', {class: 'btn primary file-pick'}, 'Upload existing .docx', picker);
+  picker.addEventListener('change', () => {
+    const file = picker.files?.[0];
+    if (!file) return;
+    act(uploadBtn, async () => {
+      say(status, 'Encrypting and reading ' + file.name + '…');
+      await api(docRoute(doc) + '/uploads/' + role, {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Input-Filename': encodeURIComponent(file.name)}, body: file});
+      flash = {text: 'Uploaded ' + file.name + ' (encrypted at rest).', tone: 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'));
+  });
+  const targetPicker = exState.originals.length ? h('div', {class: 'field', style: 'margin-top:12px'},
+    h('label', {for: 'ex-target', text: 'Target document for review'}),
+    h('select', {id: 'ex-target', onchange: event => act(null, async () => {
+      await api(docRoute(doc) + '/existing', send('POST', {original_id: event.target.value}));
+      lastRedlinePreview = null; lastReviewedState = null;
+      flash = {text: 'Switched target document and reset findings.', tone: 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'))},
+      exState.originals.map(o => h('option', {value: o.id, selected: o.id === exState.target_id, text: o.filename + ' · ' + when(o.created_at)})))) : h('p', {class: 'muted', text: 'No existing .docx uploaded yet.'});
+  const left = section('Existing Word document', 'stored encrypted at rest',
+    h('p', {class: 'lead', text: 'The original .docx is encrypted with APP_ENCRYPTION_KEY. Review findings write tracked changes only into a copy.'}),
+    h('div', {class: 'actions'}, uploadBtn), targetPicker, status);
+  const ol = exState.outline;
+  const right = section('Document outline', ol ? plural(ol.headings.length, 'heading') + ' · ' + plural(ol.tables, 'table') : 'no file selected',
+    ol ? [
+      ol.headings.length ? h('ul', {class: 'outline-list'}, ol.headings.map(hd => h('li', {style: 'padding-left:' + ((hd.level - 1) * 14) + 'px', text: hd.text}))) : h('p', {class: 'muted', text: 'No styled headings detected.'}),
+      h('h3', {class: 'q-sec-title', text: 'Referenced IDs (' + ol.ids.length + ')'}),
+      ol.ids.length ? ids(ol.ids) : h('p', {class: 'muted', text: 'No artifact IDs found.'})
+    ] : h('p', {class: 'muted', text: 'Upload an existing .docx to inspect its headings, tables and referenced IDs.'}));
+  return h('div', {class: 'cols'}, h('div', {}, left), h('div', {}, right));
+}
+function existingReqsView(doc, inputs) {
+  return h('div', {class: 'cols'},
+    h('div', {}, sourceSection(doc, inputs)),
+    h('div', {}, evidenceSection(inputs)));
+}
+let gapStatusFilter = 'all';
+async function existingGapsView(doc) {
+  const data = await api(docRoute(doc) + '/existing/findings');
+  const status = h('p', {class: 'note'});
+  const covCounts = {Covered: 0, Partial: 0, Missing: 0};
+  for (const r of data.coverage) covCounts[r.status] = (covCounts[r.status] || 0) + 1;
+  const selected = new Set();
+  const rationale = h('input', {id: 'ex-rationale', maxlength: '2000', placeholder: 'Rationale for your review decision (required)'});
+  const countLabel = h('span', {class: 'muted'});
+  const bulkAct = (nextStatus, button) => {
+    if (!selected.size) return;
+    if (!rationale.value.trim()) { say(status, 'Enter a rationale for this review decision.', 'error'); rationale.focus(); return; }
+    act(button, async () => {
+      await api(docRoute(doc) + '/existing/findings', send('POST', {ids: [...selected], status: nextStatus, rationale: rationale.value}));
+      flash = {text: 'Updated ' + plural(selected.size, 'finding') + ' to ' + nextStatus.replace('_', ' ') + '.', tone: 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'));
+  };
+  const approveBtn = btn('Approve selected', e => bulkAct('approved', e.currentTarget), 'primary');
+  const rejectBtn = btn('Reject selected', e => bulkAct('rejected', e.currentTarget), 'danger');
+  const clarifyBtn = btn('Needs clarification', e => bulkAct('needs_clarification', e.currentTarget));
+  const body = h('tbody', {});
+  const allBox = h('input', {type: 'checkbox', 'aria-label': 'Select all shown findings'});
+  let shown = [];
+  const sync = () => {
+    countLabel.textContent = selected.size ? selected.size + ' selected' : '';
+    approveBtn.disabled = rejectBtn.disabled = clarifyBtn.disabled = !selected.size;
+    const picked = shown.filter(f => selected.has(f.id)).length;
+    allBox.checked = shown.length > 0 && picked === shown.length;
+    allBox.indeterminate = picked > 0 && picked < shown.length;
+  };
+  const F_TONE = {proposed: '', approved: 'ok', rejected: 'bad', needs_clarification: 'needs'};
+  const draw = () => {
+    shown = data.findings.filter(f => gapStatusFilter === 'all' || f.status === gapStatusFilter);
+    for (const id of [...selected]) if (!shown.some(f => f.id === id)) selected.delete(id);
+    body.replaceChildren(...(shown.length ? shown.map(row => {
+      const f = row.finding;
+      const box = h('input', {type: 'checkbox', 'aria-label': 'Select ' + row.id, checked: selected.has(row.id)});
+      box.addEventListener('change', () => { if (box.checked) selected.add(row.id); else selected.delete(row.id); sync(); });
+      const anchorText = [f.anchor?.heading, f.anchor?.text ? '“' + f.anchor.text + '”' : null].filter(Boolean).join(' · ') || 'Document end';
+      return h('tr', {},
+        h('td', {}, box),
+        h('td', {class: 'id', text: row.id}),
+        h('td', {}, h('span', {class: 'badge ' + (f.severity === 'major' ? 'bad' : 'warn'), text: f.severity})),
+        h('td', {text: f.category.replaceAll('_', ' ')}),
+        h('td', {class: 'muted', text: anchorText}),
+        h('td', {}, h('p', {text: f.comment}), f.proposed_text ? h('p', {class: 'help', text: 'Proposed: ' + f.proposed_text}) : null,
+          row.rationale ? h('p', {class: 'help', text: row.decided_by + ': ' + row.rationale}) : null),
+        h('td', {}, h('span', {class: 'badge ' + (F_TONE[row.status] || ''), text: row.status.replace('_', ' ')})));
+    }) : [h('tr', {}, h('td', {colspan: '7', class: 'muted', text: 'No findings match this filter.'}))]));
+    sync();
+  };
+  allBox.addEventListener('change', () => { for (const f of shown) { if (allBox.checked) selected.add(f.id); else selected.delete(f.id); } draw(); });
+  const filters = h('div', {class: 'seg', role: 'group', 'aria-label': 'Filter findings'},
+    [['all', 'All (' + data.findings.length + ')'], ['proposed', 'Proposed'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['needs_clarification', 'Needs clarification']].map(([k, label]) => {
+      const b = h('button', {type: 'button', text: label, 'aria-pressed': String(gapStatusFilter === k)});
+      b.addEventListener('click', () => { gapStatusFilter = k; filters.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(); });
+      return b;
+    }));
+  draw();
+  const findInput = h('input', {id: 'ex-find', placeholder: 'Exact text in document to replace'});
+  const replaceInput = h('input', {id: 'ex-replace', placeholder: 'Replacement text (leave blank to delete)'});
+  const addReplace = btn('Add replacement', e => act(e.currentTarget, async () => {
+    await api(docRoute(doc) + '/existing/findings/replace', send('POST', {find: findInput.value, replace: replaceInput.value}));
+    flash = {text: 'Added approved find-and-replace finding.', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')));
+  return [
+    data.coverage.length ? section('Requirement coverage', plural(data.coverage.length, 'requirement'),
+      h('div', {class: 'figures'}, [['Covered', covCounts.Covered, 's-ok'], ['Partial', covCounts.Partial, 's-warn'], ['Missing', covCounts.Missing, 's-gap']].map(([lbl, n, tone]) => h('div', {}, h('b', {class: n ? tone : '', text: String(n)}), lbl)))) : null,
+    section('Gap findings', data.filename,
+      h('div', {class: 'bulk'}, h('div', {class: 'field'}, h('label', {for: 'ex-rationale', text: 'Rationale (required for bulk decision)'}), rationale),
+        h('div', {class: 'actions'}, countLabel, approveBtn, rejectBtn, clarifyBtn)),
+      status,
+      h('div', {class: 'toolbar', style: 'margin-top:12px'}, filters),
+      h('div', {class: 'table-wrap'}, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, allBox), ['ID', 'Severity', 'Category', 'Anchor', 'Finding & proposed text', 'Status'].map(t => h('th', {scope: 'col', text: t})))), body))),
+    section('Manual find and replace', 'adds an approved tracked-change edit',
+      h('div', {class: 'fields'}, h('div', {class: 'field'}, h('label', {for: 'ex-find', text: 'Find exact text'}), findInput),
+        h('div', {class: 'field'}, h('label', {for: 'ex-replace', text: 'Replace with'}), replaceInput)),
+      h('div', {class: 'actions', style: 'margin-top:10px'}, addReplace))
+  ].filter(Boolean);
+}
+function existingRedlineView(doc, redlines) {
+  const status = h('p', {class: 'note'});
+  const genBtn = btn('Generate tracked-change copy', e => act(e.currentTarget, async () => {
+    say(status, 'Writing approved findings into a tracked-change copy…');
+    lastRedlinePreview = await api(docRoute(doc) + '/existing/redline', send('POST', {}));
+    flash = {text: 'Generated ' + lastRedlinePreview.filename + ' (' + plural(lastRedlinePreview.stats.placed, 'finding') + ' placed).', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')), 'primary');
+  const latest = redlines[0];
+  const prev = lastRedlinePreview && latest && lastRedlinePreview.file_id === latest.id ? lastRedlinePreview : null;
+  const previewRows = prev?.preview?.length ? h('div', {class: 'redline', style: 'margin-top:12px'},
+    prev.preview.filter(p => p.change !== 'equal' || p.comments.length).map(p => h('div', {class: 'rl-row ' + (p.change === 'insert' ? 'ins' : p.change === 'delete' ? 'del' : p.change === 'edit' ? 'edit' : '')},
+      h('div', {class: 'rl-gutter', text: p.change === 'equal' ? 'Note' : p.change}),
+      h('div', {class: 'rl-text'}, (p.runs || []).map(r => r.kind === 'ins' ? h('ins', {text: r.text}) : r.kind === 'del' ? h('del', {text: r.text}) : r.text)),
+      h('div', {class: 'rl-side'}, p.comments.map(c => h('p', {text: c})))))) : null;
+  return section('Tracked-change copy', latest ? 'latest: ' + latest.filename : 'not generated yet',
+    h('p', {class: 'lead', text: 'Approved findings are written as genuine Word insertions, deletions and comments by DHF Assistant (AI review) with Track Changes turned on.'}),
+    h('div', {class: 'actions'}, genBtn, latest ? download(docRoute(doc) + '/existing/files/' + latest.id, 'Download ' + latest.filename) : null),
+    prev?.stats?.not_placed?.length ? note('Could not place findings: ' + prev.stats.not_placed.join(', ') + '.', 'warn') : null,
+    prev ? h('p', {class: 'help', style: 'margin-top:8px', text: prev.stats.insertions + ' insertions · ' + prev.stats.deletions + ' deletions · ' + prev.stats.comments + ' comments'}) : null,
+    status, previewRows);
+}
+function existingFinalizeView(doc, files, redlines, reviewed, finals) {
+  const status = h('p', {class: 'note'});
+  const picker = h('input', {type: 'file', accept: '.docx', 'aria-label': 'Upload Word-reviewed copy (.docx)'});
+  const uploadBtn = h('label', {class: 'btn file-pick'}, 'Upload reviewed .docx', picker);
+  picker.addEventListener('change', () => {
+    const file = picker.files?.[0];
+    if (!file) return;
+    act(uploadBtn, async () => {
+      say(status, 'Inspecting open revisions in ' + file.name + '…');
+      lastReviewedState = await api(docRoute(doc) + '/existing/reviewed', {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Input-Filename': encodeURIComponent(file.name)}, body: file});
+      flash = {text: 'Uploaded ' + file.name + ' (' + plural(lastReviewedState.revisions.unresolved, 'open revision') + ').', tone: lastReviewedState.unrelated ? 'warn' : 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'));
+  });
+  const confirmBox = h('input', {type: 'checkbox', id: 'ex-confirm'});
+  const unrelatedBox = lastReviewedState?.unrelated ? h('input', {type: 'checkbox', id: 'ex-unrelated'}) : null;
+  const finalizeBtn = btn('Finalize clean document', e => {
+    if (!confirmBox.checked) { say(status, 'Confirm finalization first.', 'error'); return; }
+    act(e.currentTarget, async () => {
+      const done = await api(docRoute(doc) + '/existing/finalize', send('POST', {confirm: true, confirm_unrelated: Boolean(unrelatedBox?.checked)}));
+      flash = {text: 'Finalized ' + done.filename + ' (' + done.accepted + ' revisions accepted; 0 remaining).', tone: 'ok'};
+      render(false);
+    }, error => {
+      if (error.status === 409) {
+        lastReviewedState = {...(lastReviewedState || {revisions: {insertions: 0, deletions: 0, comments: 0}}), unrelated: true, warning: error.message};
+        render(false);
+        return;
+      }
+      say(status, error.message, 'error');
+    });
+  }, 'primary');
+  const latestFinal = finals[0];
+  return [
+    section('Upload reviewed copy & finalize', latestFinal ? 'latest: ' + latestFinal.filename : 'in review',
+      h('p', {class: 'lead', text: 'Upload the Word-reviewed copy to check open revisions, then finalize to accept remaining tracked changes and strip comments into a clean document.'}),
+      h('div', {class: 'actions'}, uploadBtn),
+      lastReviewedState?.warning ? note(lastReviewedState.warning, 'warn') : null,
+      lastReviewedState ? h('p', {class: 'help', style: 'margin-top:8px', text: 'Open in uploaded copy: ' + lastReviewedState.revisions.insertions + ' insertions · ' + lastReviewedState.revisions.deletions + ' deletions · ' + lastReviewedState.revisions.comments + ' comments'}) : null,
+      h('div', {class: 'stack', style: 'margin-top:12px'},
+        h('label', {class: 'check', for: 'ex-confirm'}, confirmBox, 'Accept remaining tracked changes and remove all comments'),
+        unrelatedBox ? h('label', {class: 'check', for: 'ex-unrelated'}, unrelatedBox, 'I confirm this file is the reviewed copy even though it differs from the redline') : null,
+        h('div', {class: 'actions'}, finalizeBtn, latestFinal ? download(docRoute(doc) + '/existing/files/' + latestFinal.id, 'Download ' + latestFinal.filename) : null)),
+      status),
+    section('Document versions', plural(files.length, 'version'),
+      table(['Kind', 'Version', 'File', 'By', 'Date', ''], files.map(f => h('tr', {},
+        h('td', {}, h('span', {class: 'badge ' + (f.kind === 'final' ? 'ok' : f.kind === 'redline' ? 'ai' : ''), text: f.kind})),
+        h('td', {class: 'num', text: 'v' + f.version}),
+        h('td', {class: 'file-name', text: f.filename}),
+        h('td', {text: f.created_by}),
+        h('td', {class: 'num', text: when(f.created_at)}),
+        h('td', {}, download(docRoute(doc) + '/existing/files/' + f.id, 'Download', 'btn quiet')))), 'No review files yet.'))
+  ];
 }
 const MD_LINK = /\[([^\]]+)\]\(([^)]+)\)/g, AI_MARK = /^\*\*\[(Inferred|Suggested)[^\]]*\]\*\*\s*/;
 function cite(label) {
@@ -564,14 +835,19 @@ function pairEdits(items) {
   for (let k = 0; k < items.length; k++) {
     const a = items[k], b = items[k + 1];
     const words = a.change === 'delete' && b?.change === 'insert' && a.type === b.type && a.text && b.text ? wordDiff(a.text.replace(AI_MARK, ''), b.text.replace(AI_MARK, '')) : null;
-    if (words) { out.push({...b, change: 'edit', words}); k++; } else out.push(a);
+    if (words) { out.push({...b, change: 'edit', words, previous_text: a.text}); k++; } else out.push(a);
   }
   return out;
 }
 function redlineRow(item) {
   if (item.change === 'skip') {
     const more = h('button', {class: 'rl-skip', type: 'button', text: 'Show ' + plural(item.skipped, 'unchanged paragraph')});
-    more.addEventListener('click', () => more.replaceWith(...item.hidden.map(redlineRow)));
+    more.addEventListener('click', () => {
+      const rows = item.hidden.map(redlineRow);
+      if (rows[0]) rows[0].tabIndex = -1;
+      more.replaceWith(...rows);
+      rows[0]?.focus();
+    });
     return more;
   }
   const kind = item.change === 'insert' ? 'ins' : item.change === 'delete' ? 'del' : item.previous_rows || item.words ? 'edit' : '';
@@ -581,12 +857,17 @@ function redlineRow(item) {
     : item.type === 'table' ? redlineTable(item) : item.type === 'diagram' ? h('details', {}, h('summary', {class: 'muted', text: 'Diagram source · ' + plural(text.split('\n').length, 'line')}), h('pre', {class: 'rl-pre', text}))
     : h(kind === 'ins' ? 'ins' : kind === 'del' ? 'del' : 'span', {}, richText(ai ? text.slice(ai[0].length) : text));
   const cited = [...new Set([...text.matchAll(MD_LINK)].map(m => m[1]))];
+  const prevCited = item.previous_text ? [...new Set([...item.previous_text.matchAll(MD_LINK)].map(m => m[1]))] : null;
+  const sourcesChanged = prevCited && prevCited.join('|') !== cited.join('|');
+  const sourcesView = sourcesChanged
+    ? [h('b', {text: 'Sources'}), h('div', {}, prevCited.length ? prevCited.map(cite) : h('span', {class: 'muted', text: 'none'}), ' → ', cited.length ? cited.map(cite) : h('span', {class: 'muted', text: 'none'}))]
+    : cited.length ? [h('b', {text: 'Sources'}), h('div', {}, cited.map(cite))] : null;
   return h('div', {class: ['rl-row', kind, item.type === 'heading' ? 'h' : ''].join(' ').trim()},
     h('div', {class: 'rl-gutter', text: {ins: 'Added', del: 'Removed', edit: 'Edited'}[kind] || ''}),
     h('div', {class: 'rl-text'}, body),
     h('div', {class: 'rl-side'},
       ai ? h('span', {class: 'badge ai', text: ai[1] === 'Inferred' ? 'AI-inferred' : 'Suggested · review required'}) : null,
-      cited.length ? [h('b', {text: 'Sources'}), h('div', {}, cited.map(cite))] : null));
+      sourcesView));
 }
 function redlineSection(doc, data) {
   const c = data.counts, v = data.version;
@@ -1157,6 +1438,173 @@ function approvalView(data, inDocument = false) {
   });
 }
 
+/* questions */
+const Q_STATUS = {open: ['Open', 'needs'], answered: ['Answered', 'primary'], applied: ['Applied', 'ok'], not_applicable: ['Not applicable', '']};
+let qFilter = 'open';
+async function waitDraftJob(doc) {
+  for (let i = 0; i < 120; i++) {
+    const state = await api(docRoute(doc) + '/draft');
+    if (state.job?.state !== 'running') return state.job;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  return {state: 'running'};
+}
+async function questionsPage() {
+  const data = ctx.questions || await api(base() + '/questions');
+  ctx.questions = data;
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const status = h('p', {class: 'note'});
+  const counts = data.counts || {open: 0, answered: 0, applied: 0, not_applicable: 0, total: 0};
+  const projectName = ctx.project.details.name || ctx.pid;
+  const draftedDocs = new Set(ctx.project.documents.filter(d => d.draft).map(d => d.type));
+  const applyBtn = btn('Apply answers (' + counts.answered + ')', () => act(applyBtn, async () => {
+    const answered = data.questions.filter(q => q.status === 'answered');
+    const targets = new Set();
+    for (const q of answered) {
+      if (q.document && draftedDocs.has(q.document)) targets.add(q.document);
+      if (!q.document) draftedDocs.forEach(d => targets.add(d));
+    }
+    if (!targets.size) {
+      say(status, 'Generate a draft for the document first so these answers can be applied.', 'warn');
+      return;
+    }
+    let authored = 0, redrafted = 0;
+    for (const doc of targets) {
+      say(status, 'Applying answers to ' + (SHORT[doc] || doc.toUpperCase()) + '…');
+      const res = await api(base() + '/questions/apply', send('POST', {document: doc}));
+      authored += res.authored || 0;
+      if (res.redraft && res.job?.state === 'running') {
+        const done = await waitDraftJob(doc);
+        if (done.state === 'failed') throw new Error(done.error || 'Updating ' + SHORT[doc] + ' failed.');
+        redrafted++;
+      }
+    }
+    const parts = [];
+    if (authored) parts.push('wrote ' + plural(authored, 'human section'));
+    if (redrafted) parts.push('updated ' + plural(redrafted, 'document'));
+    flash = {text: parts.length ? 'Applied answers: ' + parts.join(' and ') + '.' : 'Answers are already applied.', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')), 'primary');
+  applyBtn.disabled = !counts.answered;
+  const title = head('Questions', projectName + ': questions asked when evidence is missing or ambiguous. Answers become cited evidence and redraft only their sections.', applyBtn);
+  const filters = h('div', {class: 'seg', role: 'group', 'aria-label': 'Filter questions'},
+    [['open', 'Open (' + counts.open + ')'], ['answered', 'Answered (' + counts.answered + ')'], ['applied', 'Applied (' + counts.applied + ')'], ['all', 'All (' + counts.total + ')']].map(([key, label]) => {
+      const b = h('button', {type: 'button', text: label, 'aria-pressed': String(qFilter === key)});
+      b.addEventListener('click', () => { qFilter = key; render(false); });
+      return b;
+    }));
+  const list = data.questions.filter(q => qFilter === 'all' || q.status === qFilter);
+  if (!data.questions.length) return [title, shown, empty('No questions right now', 'When rules find missing inputs or AI sections ask a question instead of guessing, they appear here.', link(at('overview'), 'Back to overview', 'btn'))];
+  if (!list.length) return [title, shown, status, h('div', {class: 'toolbar'}, filters), empty('No ' + qFilter.replace('_', ' ') + ' questions', 'Switch the filter above to see questions in other states.')];
+  const byDoc = new Map();
+  for (const q of list) {
+    const dKey = q.document || '__project__';
+    if (!byDoc.has(dKey)) byDoc.set(dKey, new Map());
+    const sKey = q.section || '__general__';
+    if (!byDoc.get(dKey).has(sKey)) byDoc.get(dKey).set(sKey, []);
+    byDoc.get(dKey).get(sKey).push(q);
+  }
+  const profile = ctx.session.profile.documents;
+  const groups = [...byDoc.entries()].map(([dKey, secMap]) => {
+    const docLabel = dKey === '__project__' ? projectName + ' · Project-wide' : projectName + ' · ' + (profile[dKey]?.title || dKey) + ' (' + (SHORT[dKey] || dKey.toUpperCase()) + ')';
+    const blocks = [...secMap.entries()].map(([sKey, items]) => h('div', {class: 'q-group'},
+      sKey !== '__general__' ? h('h3', {class: 'q-sec-title', text: 'Section: ' + sKey}) : null,
+      h('div', {class: 'q-cards'}, items.map(q => questionCard(q)))));
+    return section(docLabel, plural([...secMap.values()].flat().length, 'question'), ...blocks);
+  });
+  return [title, shown, status, h('div', {class: 'toolbar'}, filters), ...groups];
+}
+function questionCard(q) {
+  const cardStatus = h('p', {class: 'note'});
+  const [stLabel, stTone] = Q_STATUS[q.status] || [q.status, ''];
+  const badgeText = q.status === 'applied' && q.applied_version ? stLabel + ' in v' + q.applied_version : stLabel;
+  const saveAnswer = (body, button) => act(button, async () => {
+    await api(base() + '/questions/' + q.id, send('POST', body));
+    flash = {text: body.not_applicable ? 'Marked question #' + q.id + ' not applicable.' : 'Answer saved as ANS-' + q.id + '.', tone: 'ok'};
+    render(false);
+  }, error => say(cardStatus, error.message, 'error'));
+  const naBtn = btn('Not applicable', e => saveAnswer({not_applicable: true}, e.currentTarget), 'quiet');
+  let controls;
+  if (q.options && q.options.length) {
+    controls = h('div', {class: 'q-opts'},
+      ...q.options.map(opt => btn(opt, e => saveAnswer({answer: opt}, e.currentTarget), q.answer === opt ? 'primary' : '')),
+      naBtn);
+  } else {
+    const id = 'q-ans-' + q.id;
+    const area = h('textarea', {id, maxlength: '4000', placeholder: 'Write the factual answer and name its source if applicable…'});
+    area.value = q.answer || '';
+    const save = btn('Save answer', e => saveAnswer({answer: area.value}, e.currentTarget), 'primary');
+    controls = h('div', {class: 'form'},
+      h('div', {class: 'field'}, h('label', {for: id, class: 'sr-only', text: 'Answer for question #' + q.id}), area),
+      h('div', {class: 'actions'}, save, naBtn));
+  }
+  return h('article', {class: 'q-card ' + (q.status === 'open' ? 'open' : '')},
+    h('div', {class: 'q-card-head'},
+      h('p', {class: 'q-card-text', text: q.text}),
+      h('div', {class: 'q-meta'},
+        h('span', {class: 'badge ' + (q.origin === 'ai' ? 'ai' : ''), text: q.origin === 'ai' ? 'AI question' : (q.rule || 'Rule')}),
+        h('span', {class: 'badge ' + stTone, text: badgeText}))),
+    h('p', {class: 'help', text: 'Why asked: ' + q.why}),
+    q.about && q.about.length ? h('div', {class: 'sources'}, 'Evidence', q.about.map(id => h('span', {class: 'id', text: id}))) : null,
+    q.answered_by ? h('p', {class: 'help', text: (q.status === 'not_applicable' ? 'Marked not applicable' : 'Answered as ANS-' + q.id) + ' by ' + q.answered_by + ' · ' + when(q.answered_at)}) : null,
+    controls, cardStatus);
+}
+
+/* changes timeline */
+const EVENT_BADGE = {
+  draft: ['Draft', 'primary'], answers_applied: ['Answers', 'primary'], findings_decided: ['Review', 'primary'],
+  redline: ['Redline', 'ai'], reviewed_upload: ['Reviewed upload', 'warn'], finalized: ['Finalized', 'ok'],
+  azure_fetch: ['Azure DevOps', ''], github_fetch: ['GitHub', ''], approved: ['Approved', 'ok']
+};
+async function changesPage() {
+  const {events} = await api(base() + '/changes');
+  const projectName = ctx.project.details.name || ctx.pid;
+  const title = head('Changes', projectName + ': every fetch, draft update, answer applied, review decision and approval in chronological order.');
+  if (!events.length) return [title, empty('No changes recorded yet', 'Fetch requirements, read a repository or generate a draft to start the project timeline.', link(at('overview'), 'Back to overview', 'btn'))];
+  const byDay = new Map();
+  for (const ev of events) {
+    const day = ev.at ? shortDate(ev.at) : 'Unknown date';
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(ev);
+  }
+  const groups = [...byDay.entries()].map(([day, list]) => section(day, plural(list.length, 'event'),
+    h('ul', {class: 'timeline'}, list.map(ev => timelineRow(ev)))));
+  return [title, ...groups];
+}
+function timelineRow(ev) {
+  const [label, tone] = EVENT_BADGE[ev.kind] || [ev.kind.replaceAll('_', ' '), ''];
+  const slot = h('div', {class: 'tl-detail', hidden: true});
+  let loaded = false;
+  const openBtn = ev.kind === 'draft' && ev.document && ev.version ? btn('Show changes', () => act(openBtn, async () => {
+    if (!slot.hidden) { slot.hidden = true; openBtn.textContent = 'Show changes'; return; }
+    slot.hidden = false;
+    openBtn.textContent = 'Hide changes';
+    if (loaded) return;
+    slot.replaceChildren(h('p', {class: 'muted', text: 'Loading version redline…'}));
+    const data = await api(docRoute(ev.document) + '/redline/' + ev.version);
+    loaded = true;
+    const reasonEntries = Object.entries(data.reasons || {});
+    const reasonBlock = reasonEntries.length ? h('div', {class: 'tl-reasons'},
+      h('h3', {text: 'Why sections changed'}),
+      h('ul', {class: 'rows'}, reasonEntries.map(([secId, items]) => h('li', {},
+        h('strong', {text: data.section_titles?.[secId] || secId}),
+        h('span', {class: 'muted', text: items.join(' · ')}))))) : null;
+    slot.replaceChildren(...[reasonBlock, redlineSection(ev.document, data)].filter(Boolean));
+  }, error => slot.replaceChildren(note(error.message, 'error'))), 'quiet') : null;
+  const timeText = ev.at ? new Date(ev.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+  return h('li', {class: 'tl-item'},
+    h('div', {class: 'tl-head'},
+      h('div', {class: 'tl-main'},
+        h('span', {class: 'badge ' + tone, text: label}),
+        ev.document ? h('span', {class: 'badge', text: SHORT[ev.document] || ev.document.toUpperCase()}) : null,
+        h('span', {class: 'tl-summary', text: ev.summary})),
+      h('div', {class: 'actions'},
+        h('span', {class: 'muted', text: ev.actor + (timeText ? ' · ' + timeText : '')}),
+        openBtn)),
+    slot);
+}
+
 /* sources */
 async function sourcesPage() {
   const profile = ctx.session.profile;
@@ -1202,7 +1650,7 @@ async function githubPage() {
     h('div', {class: 'cols even'}, h('div', {}, tokenCard('copilot', rows)), h('div', {}, tokenCard('repositories', rows))),
     repoSection(repos, rows),
     section('Token activity', 'never the token itself', data.github_audit.length ? h('ul', {class: 'rows'}, data.github_audit.map(e => h('li', {},
-      h('span', {text: SLOT[e.slot].title + ' ' + (ACTIVITY[e.action] || e.action) + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)}))))
+      h('span', {text: SLOT[e.slot].title + ' ' + (e.action.startsWith('fetched:') ? 'read ' + e.action.slice(8) : (ACTIVITY[e.action] || e.action)) + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)}))))
       : h('p', {class: 'muted', text: 'No activity yet.'}))];
 }
 /* repositories: the knowledge base */
@@ -1471,12 +1919,16 @@ async function start() {
   let saved = null;
   try { saved = localStorage.getItem('dhf-project'); } catch {}
   choose(ctx.projects.some(p => p.id === saved) ? saved : ctx.session.project_id);
-  document.addEventListener('click', event => { if ($('picker').open && !$('picker').contains(event.target)) $('picker').open = false; });
+  document.addEventListener('click', event => {
+    if ($('picker').open && !$('picker').contains(event.target)) $('picker').open = false;
+    if ($('q-pop').open && !$('q-pop').contains(event.target)) $('q-pop').open = false;
+  });
   $('theme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
   $('menu').addEventListener('click', () => { const open = $('rail').classList.toggle('open'); $('menu').setAttribute('aria-expanded', String(open)); });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     if ($('picker').open) { $('picker').open = false; $('picker-label').focus(); }
+    else if ($('q-pop').open) { $('q-pop').open = false; $('q-btn').focus(); }
     else if ($('rail').classList.contains('open')) { $('rail').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false'); $('menu').focus(); }
   });
   window.addEventListener('hashchange', () => { if (!location.hash.includes('access=')) render(); });

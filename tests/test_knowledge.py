@@ -394,7 +394,7 @@ def test_code_context_never_truncates_the_sections_own_evidence() -> None:
     section = {
         "id": "behavior",
         "title": "Alarm latching",
-        "prompt": "design.unit_behavior@2",
+        "prompt": "design.unit_behavior@3",
         "allowed_kinds": ["sourced"],
         "synthesis": True,
         "mode": "ai",
@@ -460,3 +460,131 @@ def test_manifest_never_stores_index_path(tmp_path) -> None:
     sad = generate_document("sad", ingest_fixtures(), params, out=tmp_path / "out", llm=llm)
     assert KNOWLEDGE_PARAM not in sad["manifest"]["params"]
     assert path not in json.dumps(sad["manifest"])
+
+
+def test_module_level_python_code_is_chunked() -> None:
+    src = (
+        b"MAX_OCCLUSION_KPA = 120\n"
+        b"SAFETY_STATES = ('IDLE', 'LATCHED')\n\n"
+        b"def check_limit(value: int) -> bool:\n"
+        b"    return value <= MAX_OCCLUSION_KPA\n"
+    )
+    unpacked, _ = unpack(tarball({"kestrel/limits.py": src}), mapping(), [])
+    built = build_knowledge(
+        REPO, "https://github.com", SHA, "main", unpacked, [], [], mapping(), AT
+    )
+    texts = [c["text"] for c in built["chunks"] if c["artifact"].endswith("/kestrel/limits.py")]
+    assert any("SAFETY_STATES" in t for t in texts)
+    assert any("def check_limit" in t for t in texts)
+
+
+def test_commit_naming_multiple_requirements_feeds_all_of_them(tmp_path) -> None:
+    graph, path = indexed(tmp_path)
+    # COMMIT:kestrel-dev/pump@c1aaaaa implements both SRS-012 and SRS-013 (via AB#1012, AB#1013).
+    # Create a dedicated code file linked ONLY via a commit naming both SRS-021 and SRS-030.
+    req1 = next(a for a in graph["artifacts"] if a["id"] == "SRS-021")
+    req2 = next(a for a in graph["artifacts"] if a["id"] == "SRS-030")
+    code = next(a for a in graph["artifacts"] if a["type"] == "code_file")
+    commit_art = {
+        "id": "COMMIT:kestrel-dev/pump@deadbee",
+        "type": "code_change",
+        "title": "Address AB#1021 and AB#1030",
+        "body": "AB#1021 AB#1030",
+        "attributes": {"repo": REPO, "kind": "commit", "sha": "deadbee" + "0" * 33},
+        "source": {
+            "system": "git",
+            "url": "https://github.com/kestrel-dev/pump/commit/deadbee",
+            "native_id": "kestrel-dev/pump@deadbee",
+            "revision": "deadbee",
+            "retrieved_at": AT,
+        },
+    }
+    mini = validate_graph(
+        {
+            "artifacts": [req1, req2, code, commit_art],
+            "links": [
+                {
+                    "src": commit_art["id"],
+                    "dst": req1["id"],
+                    "type": "implements",
+                    "origin": "explicit",
+                    "evidence": "commit",
+                },
+                {
+                    "src": commit_art["id"],
+                    "dst": req2["id"],
+                    "type": "implements",
+                    "origin": "explicit",
+                    "evidence": "commit",
+                },
+                {
+                    "src": commit_art["id"],
+                    "dst": code["id"],
+                    "type": "changes",
+                    "origin": "explicit",
+                    "evidence": "changed",
+                },
+            ],
+        }
+    )
+    sec = {
+        "id": "s",
+        "title": "Nothing matching title",
+        "knowledge": {"code": True, "max_chunks": 4},
+    }
+    for req in (req1, req2):
+        found = knowledge_evidence(sec, {"facts": {}, "evidence": [req]}, mini, path)
+        assert any(
+            a["id"] == code["id"] and a["attributes"]["context"] == f"linked to {req['id']}"
+            for a in found
+        )
+
+
+def test_unknown_ids_in_open_pull_requests_are_reported() -> None:
+    open_pr = {
+        "number": 99,
+        "title": "Draft fix for AB#99999",
+        "body": "",
+        "head": "fix/ab-99999",
+        "state": "open",
+        "url": "https://github.com/kestrel-dev/pump/pull/99",
+        "revision": "abc1234",
+        "files": [],
+    }
+    built = build_knowledge(
+        REPO, "https://github.com", SHA, "main", {}, [], [open_pr], mapping(), AT
+    )
+    resolved = resolve_links(built, REQUIREMENTS)
+    assert any(
+        u["token"] == "AB#99999" and u["src"] == "PR:kestrel-dev/pump#99"
+        for u in resolved["unknown"]
+    )
+
+
+def test_pages_reports_capped_only_when_more_than_cap_exist() -> None:
+    import respx
+
+    from dhf.ingest.github import GitHubReader
+
+    reader = GitHubReader("https://api.github.com", "github_pat_ABCDEFGH1234")
+    try:
+        with respx.mock() as wire:
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "1"}
+            ).respond(200, json=[{"id": i} for i in range(100)])
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "2"}
+            ).respond(200, json=[])
+            exact, capped = reader.pages("/items", {}, 100)
+            assert len(exact) == 100 and capped is False
+        with respx.mock() as wire:
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "1"}
+            ).respond(200, json=[{"id": i} for i in range(100)])
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "2"}
+            ).respond(200, json=[{"id": 100}])
+            over, capped = reader.pages("/items", {}, 100)
+            assert len(over) == 100 and capped is True
+    finally:
+        reader.close()

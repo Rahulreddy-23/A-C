@@ -30,9 +30,37 @@ def token_type(token: str) -> TokenType:
     return "unknown"
 
 
+TWO_LABEL_SUFFIXES = frozenset(
+    {
+        "ac.uk",
+        "co.in",
+        "co.jp",
+        "co.nz",
+        "co.uk",
+        "co.za",
+        "com.au",
+        "com.br",
+        "com.cn",
+        "com.mx",
+        "com.sg",
+        "gov.uk",
+        "net.au",
+        "org.au",
+        "org.uk",
+    }
+)
+
+
 def site(host: str) -> str:
-    """The registrable part of a host, enough to tell github.com from a look-alike."""
-    return ".".join(host.lower().split(".")[-2:])
+    """The registrable part of a host, enough to tell github.com from a look-alike.
+    Returns '' for empty, single-label, or bare two-label public-suffix hosts."""
+    labels = [part for part in host.strip().rstrip(".").lower().split(".") if part]
+    if len(labels) < 2:
+        return ""
+    tail = ".".join(labels[-2:])
+    if tail in TWO_LABEL_SUFFIXES:
+        return ".".join(labels[-3:]) if len(labels) >= 3 else ""
+    return tail
 
 
 def refuse_writes(request: httpx.Request) -> None:
@@ -83,8 +111,14 @@ class GitHubReader:
             _, _, url = response.headers["X-GitHub-SSO"].partition("url=")
             url = url.strip()
             host = urlsplit(url).hostname or ""
-            same = url.startswith("https://") and site(host) == site(
-                urlsplit(self.api_url).hostname or ""
+            api_host = urlsplit(self.api_url).hostname or ""
+            same = (
+                url.startswith("https://")
+                and bool(site(host))
+                and (
+                    (api_host.lower() == "api.github.com" and site(host) == "github.com")
+                    or host.lower().rstrip(".") == api_host.lower().rstrip(".")
+                )
             )
             raise GitHubError(
                 403,
@@ -149,16 +183,16 @@ class GitHubReader:
         return bytes(data)
 
     def pages(self, path: str, params: dict, cap: int) -> tuple[list[dict], bool]:
-        """Newest first, 100 a page, up to cap; True when the cap cut the list."""
+        """Newest first, 100 a page, up to cap; True only when more than cap exist."""
         items: list[dict] = []
         for page in range(1, cap // 100 + 2):
             batch = self.get(path, {**params, "per_page": 100, "page": page}).json()
             items += batch
-            if len(items) >= cap:
-                return items[:cap], len(items) > cap or len(batch) == 100
+            if len(items) > cap:
+                return items[:cap], True
             if len(batch) < 100:
                 break
-        return items, False
+        return items[:cap], False
 
     def commits(self, repo: str, sha: str, since: str, cap: int) -> tuple[list[dict], bool]:
         found, capped = self.pages(f"/repos/{repo}/commits", {"sha": sha, "since": since}, cap)

@@ -13,7 +13,7 @@ sections:
     code: true
     max_chunks: 8
   query: runtime_view
-  prompt: design.conventions@2
+  prompt: design.conventions@3
   allowed_kinds:
   - sourced
   - inferred
@@ -50,7 +50,7 @@ sections:
     code: true
     max_chunks: 8
   query: unit_purpose
-  prompt: design.unit_purpose@2
+  prompt: design.unit_purpose@3
   allowed_kinds:
   - sourced
   - inferred
@@ -76,7 +76,7 @@ sections:
     code: true
     max_chunks: 8
   query: unit_behavior
-  prompt: design.unit_behavior@2
+  prompt: design.unit_behavior@3
   allowed_kinds:
   - sourced
   - inferred
@@ -104,7 +104,7 @@ sections:
     code: true
     max_chunks: 8
   query: unit_errors
-  prompt: design.unit_errors@2
+  prompt: design.unit_errors@3
   allowed_kinds:
   - sourced
   - inferred

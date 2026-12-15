@@ -20,7 +20,7 @@ from dhf.graph.queries import fingerprint, prompt_pack, query
 from dhf.llm import LLM, BudgetExceeded, canonical
 from dhf.llm.errors import DraftingUnavailable
 from dhf.llm.tokens import estimate_tokens
-from dhf.models import strict_claims_schema
+from dhf.models import strict_output_schema
 
 
 class EvidenceOverBudget(ValueError):
@@ -116,7 +116,7 @@ def load_prompt(reference: str) -> dict:
     if (
         meta["id"] != id
         or str(meta["version"]) != version
-        or meta["output_schema"] not in ("claims.v1", "support.v1")
+        or meta["output_schema"] not in ("claims.v1", "claims.v2", "support.v1")
     ):
         raise ValueError("Prompt contract mismatch")
     return {**meta, "body": body.strip(), "sha256": sha(raw)}
@@ -238,7 +238,7 @@ def reduce_synthesis(model_pack: dict, source_pack: dict, budget: int) -> tuple[
     priority = [
         a
         for a in model_pack["evidence"]
-        if sources[a["id"]]["type"] == "defect"
+        if sources[a["id"]]["type"] in ("defect", "review")
         or (
             sources[a["id"]]["type"] == "test_result"
             and sources[a["id"]]["attributes"].get("outcome") in ("Failed", "Blocked")
@@ -388,7 +388,9 @@ def finish_section(
         {**section, **({"ai_unavailable": failure} if failure else {})}, pack, claims
     )
     counts = Counter(c["kind"] for c in claims)
+    asked = {canonical(q): q for r in validated for q in r.get("questions", [])}
     return {
+        **({"questions": list(asked.values())[:3]} if asked else {}),
         "id": section["id"],
         "title": section["title"],
         "mode": section["mode"],
@@ -434,6 +436,23 @@ def section_pack(section: dict, graph: dict, params: dict) -> dict:
             **pack,
             "evidence": [*pack["evidence"], *(a for a in found if a["id"] not in known)],
         }
+    answers = [
+        a
+        for a in graph["artifacts"]
+        if a["type"] == "review" and a["attributes"].get("answers_section") == section["id"]
+    ]
+    if answers:
+        from dhf.models.values import fact_numbers
+
+        answered_ids = {a["id"] for a in answers}
+        nums = set(pack["facts"].get("source_numbers", [])) | fact_numbers(
+            [{"body": a["body"], "attributes": a["attributes"]} for a in answers]
+        )
+        pack = {
+            **pack,
+            "facts": {**pack["facts"], "source_numbers": sorted(nums)},
+            "evidence": [*answers, *(a for a in pack["evidence"] if a["id"] not in answered_ids)],
+        }
     return pack
 
 
@@ -457,7 +476,7 @@ def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
     prompt = load_prompt(section["prompt"])
     budget = (
         prompt["max_input_tokens"]
-        - estimate_tokens(prompt["body"] + canonical(strict_claims_schema()))
+        - estimate_tokens(prompt["body"] + canonical(strict_output_schema(prompt["output_schema"])))
         - 512
     )
     reduction = {"reduced": False}
@@ -469,6 +488,7 @@ def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
         chunks = partition_pack(model_pack, budget)
     for chunk in chunks:
         chunk["max_claims"] = section.get("max_claims", 6)
+        chunk["section_title"] = section.get("title", "")
         chunk["preferred_kind"] = (
             "suggested" if section["allowed_kinds"] == ["suggested"] else "sourced"
         )
@@ -499,6 +519,7 @@ def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict
                     chunk,
                     prompt["max_output_tokens"],
                     model_tier=tier,
+                    output_schema=prompt["output_schema"],
                 )
                 if llm.provider == "copilot" and llm.last_model:
                     # Fusion may answer each chunk with a different model: record them all.

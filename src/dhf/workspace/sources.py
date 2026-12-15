@@ -44,8 +44,10 @@ class GitHubTokenInput(BaseModel):
             raise WorkspaceError(400, "Only the repositories token can reuse the Copilot token.")
         if not token and not self.same_as_copilot:
             raise WorkspaceError(400, "Paste a token.")
-        if token and not re.fullmatch(r"[A-Za-z0-9_]{4,255}", token):
-            raise WorkspaceError(400, "Paste a GitHub token: letters, digits and underscores.")
+        if token and not re.fullmatch(r"[A-Za-z0-9_]{16,255}", token):
+            raise WorkspaceError(
+                400, "Paste a GitHub token: at least 16 letters, digits and underscores."
+            )
         url = self.api_url.strip().rstrip("/")
         parts = urlsplit(url)
         local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")

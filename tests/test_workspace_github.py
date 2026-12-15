@@ -52,6 +52,7 @@ def test_saved_github_token_is_encrypted_masked_and_never_returned(workspace) ->
     [
         ({"token": "   "}, "Paste a token."),
         ({"token": None}, "Paste a token."),
+        ({"token": "abcd"}, "Paste a GitHub token"),
         ({"api_url": "http://github.example.com/api/v3"}, "HTTPS"),
         ({"api_url": "ftp://api.github.com"}, "HTTPS"),
     ],
@@ -100,10 +101,13 @@ def test_unreachable_github_keeps_the_saved_state(workspace) -> None:
     save(workspace)
     with respx.mock() as wire:
         wire.get(USER).mock(side_effect=httpx.ConnectError("down"))
-        with pytest.raises(
-            WorkspaceError, match="Could not reach GitHub at https://api.github.com"
-        ):
+        with pytest.raises(WorkspaceError) as caught:
             workspace.test_github("owner", "copilot")
+    assert caught.value.status == 502
+    assert (
+        str(caught.value)
+        == "Could not reach GitHub at https://api.github.com. Check the address and your network."
+    )
     assert workspace.github_public("owner")[0]["checked"] == {}
 
 
@@ -122,6 +126,21 @@ def test_sso_required_names_sso_and_authorize_url(workspace, authorize, kept) ->
             workspace.test_github("owner", "repositories")
     assert caught.value.status == 403 and caught.value.action == "Authorize SSO"
     assert caught.value.url == (authorize if kept else None)
+
+
+def test_sso_host_check_rejects_two_label_public_suffix_collision(workspace) -> None:
+    from dhf.ingest.github import site
+
+    assert site("co.uk") == ""
+    assert site("github.corp.co.uk") != site("evil.co.uk")
+    save(workspace, slot="repositories", api_url="https://github.corp.co.uk/api/v3")
+    with respx.mock() as wire:
+        wire.get("https://github.corp.co.uk/api/v3/user").respond(
+            403, headers={"X-GitHub-SSO": "required; url=https://evil.co.uk/orgs/pump/sso"}
+        )
+        with pytest.raises(WorkspaceError, match="needs SSO authorization") as caught:
+            workspace.test_github("owner", "repositories")
+    assert caught.value.url is None
 
 
 def test_rate_limit_and_revoked_token_explain_themselves(workspace) -> None:
@@ -193,8 +212,14 @@ def test_repositories_slot_can_reuse_the_copilot_token(workspace) -> None:
 
 def test_check_copilot_reports_clearance_and_allowance(workspace, monkeypatch) -> None:
     allowance = {
-        "premium": {"included": 300, "used": 12, "unlimited": False},
-        "reset": "2027-01-01",
+        "premium_interactions": {
+            "included": 300,
+            "used": 12,
+            "remaining_percent": 96.0,
+            "unlimited": False,
+            "overage": 0,
+            "reset": "2027-01-01",
+        }
     }
     monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: "f" * 64)
     monkeypatch.setattr(copilot, "copilot_allowance", lambda token: allowance)
@@ -205,6 +230,14 @@ def test_check_copilot_reports_clearance_and_allowance(workspace, monkeypatch) -
     result = workspace.check_copilot("owner")["checked"]["copilot"]
     assert result["ok"] and result["cleared"] and result["fingerprint"] == "f" * 64
     assert result["allowance"] == allowance
+    assert set(result["allowance"]["premium_interactions"]) == {
+        "included",
+        "used",
+        "remaining_percent",
+        "unlimited",
+        "overage",
+        "reset",
+    }
 
     def offline(token: str) -> dict:
         raise ValueError("Could not reach GitHub Copilot (ConnectError)")

@@ -1,0 +1,4 @@
+# Offline rules ask one question when a section that may ask has no evidence at all.
+no_evidence:
+  text: "{title} has no evidence in this project. What should it say, and which document records it?"
+  why: No evidence

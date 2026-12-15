@@ -1,0 +1,64 @@
+# Deterministic rules and text templates for reviewing an existing Word document (ADR-054).
+# Templates are data, never prompt text in Python.
+placeholders:
+  pattern: '\b(?:TBD|TBC|TODO|TBA|XXX)\b'
+  severity: minor
+  category: placeholder
+  action: comment
+  comment: "Placeholder '{token}' remains in this document. Replace it with confirmed content."
+
+missing_section:
+  severity: major
+  category: missing_section
+  action: insert_section
+  proposed_text: "Add documented content for {title} referencing the applicable project evidence."
+  comment: "Template section '{title}' ({section_id}) is absent from this document."
+
+missing_requirement:
+  severity: major
+  category: requirement_coverage
+  action: insert_paragraph
+  proposed_text: "{id} ({title}): Document how this design addresses {id}."
+  comment: "Requirement {id} ({title}) is not referenced in this document."
+
+partial_requirement:
+  severity: minor
+  category: requirement_coverage
+  action: comment
+  proposed_text: ""
+  comment: "Requirement {id} ({title}) appears only partially covered; confirm full traceability."
+
+unknown_id:
+  severity: major
+  category: unknown_id
+  action: comment
+  proposed_text: ""
+  comment: "Referenced ID {id} is not present in the current project evidence."
+
+missing_component:
+  severity: major
+  category: missing_component
+  action: insert_paragraph
+  proposed_text: "{id} ({title}): Document component responsibility, interfaces and allocated requirements."
+  comment: "Component {id} ({title}) exists in evidence but is not named in this document."
+
+missing_code_file:
+  severity: minor
+  category: missing_code
+  action: comment
+  proposed_text: ""
+  comment: "Repository code file {path} ({id}) is not referenced in this document."
+  max: 20
+
+sstr_totals_mismatch:
+  severity: major
+  category: sstr_totals
+  action: comment
+  proposed_text: ""
+  comment: "Recorded test results show {passed} passed, {failed} failed, {blocked} blocked of {total} total; confirm document totals match."
+
+manual_replace:
+  severity: minor
+  category: manual_edit
+  action: replace
+  comment: "Manual replacement requested: '{find}' → '{replace}'."

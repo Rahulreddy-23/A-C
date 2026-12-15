@@ -149,7 +149,7 @@ class MockAdapter:
             # Document sections run to thousands of characters; quote their opening.
             return body if len(body) <= 1000 else opening_sentence(body) or cut_at_word(body, 1000)
 
-        return {
+        result: dict[str, Any] = {
             "claims": [
                 {
                     "text": (
@@ -164,3 +164,23 @@ class MockAdapter:
                 for item in [a for a in evidence if a.get("body")][:3]
             ]
         }
+        if schema and "questions" in schema.get("properties", {}):
+            from pathlib import Path
+
+            import yaml
+
+            ask = yaml.safe_load(Path("specs/mock/questions.yaml").read_text(encoding="utf-8"))
+            title = pack.get("section_title") or "This section"
+            result["questions"] = (
+                []
+                if pack.get("evidence")
+                else [
+                    {
+                        **ask["no_evidence"],
+                        "text": ask["no_evidence"]["text"].format(title=title),
+                        "about": [],
+                        "options": [],
+                    }
+                ]
+            )
+        return result

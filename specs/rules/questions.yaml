@@ -1,0 +1,26 @@
+# Questions the workspace asks a person (ADR-054). Text is data; {placeholders} are filled in
+# code from the evidence. Each answer is stored with who and when, and becomes evidence.
+Q01:
+  title: Section needs a person
+  text: "What should {section} say?"
+  why: Only a person can write this section, and it is still empty.
+Q02:
+  title: Unit without a safety class
+  text: "What is the software safety class of {unit}?"
+  why: The sFMEA analyses each unit by its safety class, and none is recorded for this unit.
+  options: [A, B, C]
+Q03:
+  title: Possible code for a requirement
+  text: "Does {path} implement {requirement} ({title})?"
+  why: "{requirement} has no linked code. This file is the closest search match (lines {lines})."
+  options: ["Yes, it implements it", "No"]
+  max: 25
+Q04:
+  title: Finding needs clarification
+  text: "{finding}: {comment}"
+  why: A reviewer marked this finding Needs clarification.
+Q05:
+  title: Unknown ID in code
+  text: "{where} names {token}, which is not a requirement in this project. Is it a typo, or is the requirement missing?"
+  why: Code links only to requirements this project has.
+  options: [It is a typo, The requirement is missing]

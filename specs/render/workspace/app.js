@@ -832,7 +832,12 @@ function pairEdits(items) {
 function redlineRow(item) {
   if (item.change === 'skip') {
     const more = h('button', {class: 'rl-skip', type: 'button', text: 'Show ' + plural(item.skipped, 'unchanged paragraph')});
-    more.addEventListener('click', () => more.replaceWith(...item.hidden.map(redlineRow)));
+    more.addEventListener('click', () => {
+      const rows = item.hidden.map(redlineRow);
+      if (rows[0]) rows[0].tabIndex = -1;
+      more.replaceWith(...rows);
+      rows[0]?.focus();
+    });
     return more;
   }
   const kind = item.change === 'insert' ? 'ins' : item.change === 'delete' ? 'del' : item.previous_rows || item.words ? 'edit' : '';

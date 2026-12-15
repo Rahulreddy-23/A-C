@@ -271,6 +271,9 @@ function paintSwitch() {
 }
 function choose(pid) {
   ctx.pid = pid;
+  replacing = null;
+  lastRedlinePreview = null;
+  lastReviewedState = null;
   try { localStorage.setItem('dhf-project', pid); } catch {}
   paintSwitch();
 }

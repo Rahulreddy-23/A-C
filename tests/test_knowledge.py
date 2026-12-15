@@ -372,3 +372,91 @@ def test_section_pack_adds_code_only_when_opted_in_and_indexed(tmp_path) -> None
     assert path not in json.dumps(with_code)  # the index location never reaches a model
     off = section_pack({**section, "knowledge": {}}, graph, {"release": "1", KNOWLEDGE_PARAM: path})
     assert off == plain
+
+
+# --- final review fixes -----------------------------------------------------------------------
+
+
+def test_code_context_never_truncates_the_sections_own_evidence() -> None:
+    from dhf.generate import prepare_ai
+
+    unit = {**artifact("UNIT-alarm", "software_unit"), "body": "Latches unsafe alarms. " * 110}
+    need = {**artifact("SRS-012", "software_req"), "body": "Alarm stays latched. " * 70}
+    code = [
+        {
+            **artifact(
+                f"CODE:kestrel-dev/pump/f{n}.py", "code_file", "git", context="search match"
+            ),
+            "body": "x = 1\n" * 900,
+        }
+        for n in range(4)
+    ]
+    section = {
+        "id": "behavior",
+        "title": "Alarm latching",
+        "prompt": "design.unit_behavior@2",
+        "allowed_kinds": ["sourced"],
+        "synthesis": True,
+        "mode": "ai",
+    }
+    _, chunks, reduction = prepare_ai(section, {"facts": {}, "evidence": [unit, need, *code]})
+    assert reduction["reduced"] is False  # nothing of the section's own was cut
+    shown = {a["id"]: a for a in chunks[0]["evidence"]}
+    assert shown["UNIT-alarm"]["body"] == unit["body"] and shown["SRS-012"]["body"] == need["body"]
+    assert len(shown) < 6  # only the code that fits came along
+
+
+def test_reading_again_at_a_new_commit_keeps_unchanged_files_current() -> None:
+    files, _ = unpack(tarball(FILES), mapping(), [])
+
+    def hashes(sha: str, branch: str, at: str) -> dict:
+        built = build_knowledge(
+            REPO, "https://github.com", sha, branch, files, [], [], mapping(), at
+        )
+        graph = validate_graph({"artifacts": built["artifacts"], "links": []})
+        return {a["id"]: (a["source"]["revision"], a["content_hash"]) for a in graph["artifacts"]}
+
+    assert hashes(SHA, "main", AT) == hashes("f" * 40, "release", "2026-12-16T00:00:00+00:00")
+
+
+def test_ids_inside_longer_tokens_never_link() -> None:
+    files = {
+        **FILES,
+        "kestrel/soak.py": b'"""Soak."""\n# Traces: RUN-5 (nightly soak run), XSRS-12, UN-5\n',
+    }
+    unpacked, _ = unpack(tarball(files), mapping(), [])
+    built = build_knowledge(
+        REPO, "https://github.com", SHA, "main", unpacked, [], [], mapping(), AT
+    )
+    tokens = [r["token"] for r in built["refs"] if r["src"].endswith("/kestrel/soak.py")]
+    assert tokens == ["UN-5"]
+
+
+def test_github_links_never_reach_the_model() -> None:
+    from dhf.graph.queries import prompt_pack
+
+    need = artifact("SRS-021", "software_req", github_links=[{"kind": "commit", "ref": "abc"}])
+    shown = prompt_pack({"facts": {}, "evidence": [need]})
+    assert not any("github" in key.lower() for key in shown["evidence"][0]["properties"])
+
+
+def test_index_in_a_folder_named_with_hash_still_opens(tmp_path) -> None:
+    folder = tmp_path / "C# Projects"
+    folder.mkdir()
+    graph, path = indexed(folder)
+    requirement = next(a for a in graph["artifacts"] if a["id"] == "SRS-012")
+    assert knowledge_evidence(SECTION, {"facts": {}, "evidence": [requirement]}, graph, path)
+    assert not (tmp_path / "C").exists()  # never a truncated path
+
+
+def test_manifest_never_stores_index_path(tmp_path) -> None:
+    from dhf.generate import generate_document
+    from dhf.ingest.fixtures import ingest_fixtures
+    from dhf.llm import LLM
+
+    _, path = indexed(tmp_path)
+    params = {"release": "1.1", KNOWLEDGE_PARAM: path}
+    llm = LLM(root=tmp_path / "llm")
+    sad = generate_document("sad", ingest_fixtures(), params, out=tmp_path / "out", llm=llm)
+    assert KNOWLEDGE_PARAM not in sad["manifest"]["params"]
+    assert path not in json.dumps(sad["manifest"])

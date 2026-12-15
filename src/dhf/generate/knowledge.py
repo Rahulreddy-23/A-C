@@ -8,6 +8,7 @@ Only the chunk text goes to the model; the index location never does."""
 import re
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 KNOWLEDGE_PARAM = "knowledge_db"
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9]{2,}")
@@ -47,7 +48,8 @@ def knowledge_evidence(section: dict, pack: dict, graph: dict, db_path: str) -> 
     context: dict[str, str] = {}
     used = 0
     reserved = max(1, limit // 4) if limit > 1 else 0  # room for search matches
-    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"  # percent-encodes '#' and spaces
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         for artifact, requirement in sorted(linked.items()):
             for lines, text in db.execute(
                 "SELECT lines, text FROM chunks WHERE artifact=? ORDER BY rowid", (artifact,)

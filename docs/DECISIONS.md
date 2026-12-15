@@ -444,5 +444,8 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - Supersedes ADR-047's "not adopted: GitHub connector" for repositories (read-only). SharePoint and the rest stay not adopted.
   - Repository code is company evidence: it reaches only the cleared Copilot account, like every other input.
   - Code the authors did not tag does not link. AI-suggested links become questions in the next PR.
-  - Changing the repositories or reading them again marks drafts stale through the graph fingerprint.
+  - Changing the repositories marks drafts stale through the graph fingerprint. Reading again marks stale only what changed: a file's content and its blob SHA, not the commit it was read at.
+  - Code context fills only the prompt room the section's own evidence leaves; it never truncates that evidence.
+  - Requirements whose Azure DevOps item carries GitHub links change once, at the first fetch after this update, so drafts citing them go stale once. The links are never sent to the model.
+  - Reading, removing and drafting take turns on the project lock, so a draft never sees half a read and a removed repository leaves no evidence or index rows behind.
 

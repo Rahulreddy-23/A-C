@@ -530,24 +530,28 @@ class Workspace:
 
     def remove_repo(self, actor: str, repo: str) -> None:
         self.require_member(actor)
-        with self.database() as db:
-            gone = db.execute(
-                "DELETE FROM github_repos WHERE project_id=? AND repo=?", (self.project_id, repo)
-            ).rowcount
-            db.execute(
-                "DELETE FROM knowledge_fetches WHERE project_id=? AND repo=?",
-                (self.project_id, repo),
-            )
-        if not gone:
-            raise WorkspaceError(404, "That repository is not in this project.")
-        with self.index() as index:
-            index.execute("DELETE FROM chunks WHERE repo=?", (repo,))
-        self.graphs.clear()
+        with self.edit:  # never while a draft reads the index or a read writes it
+            with self.database() as db:
+                gone = db.execute(
+                    "DELETE FROM github_repos WHERE project_id=? AND repo=?",
+                    (self.project_id, repo),
+                ).rowcount
+                db.execute(
+                    "DELETE FROM knowledge_fetches WHERE project_id=? AND repo=?",
+                    (self.project_id, repo),
+                )
+            if not gone:
+                raise WorkspaceError(404, "That repository is not in this project.")
+            with self.index() as index:
+                index.execute("DELETE FROM chunks WHERE repo=?", (repo,))
+                index.execute("INSERT INTO chunks(chunks) VALUES('optimize')")
+            self.graphs.clear()
 
     @contextmanager
     def index(self) -> Iterator[sqlite3.Connection]:
         """Search chunks of repository code and docs (SQLite FTS5), apart from the evidence."""
         with closing(sqlite3.connect(self.root / "knowledge.sqlite")) as db, db:
+            db.execute("PRAGMA secure_delete=ON")  # removed source text is overwritten
             db.execute(INDEX)
             yield db
 
@@ -623,8 +627,13 @@ class Workspace:
             "redactions": redactor.count,
             "since": since.date().isoformat(),
         }
-        with self.database() as db:
+        with self.edit, self.database() as db:
             db.execute("BEGIN IMMEDIATE")
+            still = db.execute(
+                "SELECT 1 FROM github_repos WHERE project_id=? AND repo=?", (self.project_id, repo)
+            ).fetchone()
+            if still is None:
+                raise WorkspaceError(409, f"{repo} was removed while it was being read.")
             if name != repo:  # GitHub's own spelling of owner/name becomes the key
                 db.execute(
                     "UPDATE github_repos SET repo=? WHERE project_id=? AND repo=?",
@@ -636,13 +645,13 @@ class Workspace:
                    VALUES (?,?,?,?,?,?,?)""",
                 (self.project_id, name, branch, sha, at, canonical(knowledge), json.dumps(report)),
             )
-        with self.index() as index:
-            index.execute("DELETE FROM chunks WHERE repo IN (?, ?)", (repo, name))
-            index.executemany(
-                "INSERT INTO chunks(chunk_id, artifact, repo, lines, text) VALUES (?,?,?,?,?)",
-                [(c["id"], c["artifact"], name, c["lines"], c["text"]) for c in chunks],
-            )
-        self.graphs.clear()
+            with self.index() as index:  # under the same lock: drafts never see half a read
+                index.execute("DELETE FROM chunks WHERE repo IN (?, ?)", (repo, name))
+                index.executemany(
+                    "INSERT INTO chunks(chunk_id, artifact, repo, lines, text) VALUES (?,?,?,?,?)",
+                    [(c["id"], c["artifact"], name, c["lines"], c["text"]) for c in chunks],
+                )
+            self.graphs.clear()
         self.record_github_check(actor, "repositories", {"sso": "ok"}, "fetched")
         return next(r for r in self.repos(actor) if r["repo"] == name)
 
@@ -930,7 +939,9 @@ class Workspace:
 
     def fetches(self, db: sqlite3.Connection) -> list[sqlite3.Row]:
         return db.execute(
-            "SELECT repo, fetched_at FROM knowledge_fetches WHERE project_id=? ORDER BY repo",
+            """SELECT f.repo, f.fetched_at FROM knowledge_fetches f JOIN github_repos r
+               ON r.project_id=f.project_id AND r.repo=f.repo
+               WHERE f.project_id=? ORDER BY f.repo""",
             (self.project_id,),
         ).fetchall()
 

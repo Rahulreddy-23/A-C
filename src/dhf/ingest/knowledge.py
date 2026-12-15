@@ -206,7 +206,7 @@ def code_file(
         rules = {"line": ["#"], "strings": ['"', "'"]} if suffix == ".py" else language
         notes = comments(text, rules)
     keyword = re.compile(mapping["comment_keyword"])
-    ids = re.compile("|".join(f"(?:{p})" for p in mapping["id_patterns"]))
+    ids = re.compile(r"(?<![\w-])(?:" + "|".join(mapping["id_patterns"]) + r")\b")
     refs = [
         {"src": id, "token": token, "where": f"{path}:{number}: {note.strip()[:200]}"}
         for number, note in notes
@@ -233,7 +233,6 @@ def code_file(
         "attributes": {
             "repo": repo,
             "path": path,
-            **pinned,
             "language": language["name"],
             "symbols": symbols[:200],
             "symbols_source": source,
@@ -246,7 +245,6 @@ def code_file(
             "revision": file["sha"],
         },
     }
-    del artifact["attributes"]["source"], artifact["attributes"]["web"]
     return artifact, refs, [c for c in chunks if c["text"].strip()]
 
 
@@ -258,8 +256,6 @@ def doc_files(repo: str, path: str, file: dict, mapping: dict, pinned: dict) -> 
     attributes = {
         "repo": repo,
         "path": path,
-        "commit": pinned["commit"],
-        "branch": pinned["branch"],
         "input_role": "repository",
     }
     source = {**pinned["source"], "revision": file["sha"]}

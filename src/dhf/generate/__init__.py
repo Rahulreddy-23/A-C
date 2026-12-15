@@ -437,6 +437,21 @@ def section_pack(section: dict, graph: dict, params: dict) -> dict:
     return pack
 
 
+def fit_code_context(model_pack: dict, pack: dict, budget: int) -> dict:
+    """Repository code (ADR-053) only fills the room the section's own evidence leaves, so it
+    never truncates or splits the evidence the section is about."""
+    extra = {a["id"] for a in pack["evidence"] if a["attributes"].get("context")}
+    if not extra:
+        return model_pack
+    own = [a for a in model_pack["evidence"] if a["id"] not in extra]
+    kept: list[dict] = []
+    for item in (a for a in model_pack["evidence"] if a["id"] in extra):
+        trial = {**model_pack, "evidence": [*own, *kept, item]}
+        if max(estimate_tokens(canonical(trial)), estimate_tokens(json.dumps(trial))) <= budget:
+            kept.append(item)  # a later, smaller item may still fit after a large one
+    return {**model_pack, "evidence": [*own, *kept]}
+
+
 def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
     """Pure section plan shared by generation, preview and folder batching."""
     prompt = load_prompt(section["prompt"])
@@ -446,7 +461,7 @@ def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
         - 512
     )
     reduction = {"reduced": False}
-    model_pack = prompt_pack(pack)
+    model_pack = fit_code_context(prompt_pack(pack), pack, budget)
     if section.get("synthesis"):
         model_pack, reduction = reduce_synthesis(model_pack, pack, budget)
         chunks = [model_pack]

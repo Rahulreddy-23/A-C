@@ -891,8 +891,9 @@ function graphView(data) {
       b.addEventListener('click', () => { graphScope = key; scopes.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(); });
       return b;
     }));
-  const pick = id => { graphPick = id; draw(); };
-  const refocus = id => { graphFocus = graphPick = id; draw(); };
+  // Redrawing replaces the cards, so focus returns to the chosen one for keyboard users.
+  const pick = id => { graphPick = id; draw(); canvas.querySelector('[aria-pressed=true]')?.focus(); };
+  const refocus = id => { graphFocus = graphPick = id; draw(); canvas.querySelector('[aria-pressed=true]')?.focus(); };
   function draw() {
     const anchor = graphFocus;
     let ids = new Set([anchor]);

@@ -720,7 +720,7 @@ The second of three PRs (ADR-053). The repository token now reads repositories i
 Acceptance evidence:
 
 ```text
-uv run pytest -q  →  240 passed in 180.25s (0:03:00)
+uv run pytest -q  →  248 passed in 178.25s (0:02:58)   (after the review fixes below)
 uv run ruff check --extend-exclude='Frontend Proj' .  →  All checks passed!
 uv run ruff format --check --extend-exclude='Frontend Proj' .  →  153 files already formatted
 uv run pytest -q tests/test_knowledge.py -k precision  →  1 passed (precision and recall 1.0 on the fictional fixture repository)
@@ -732,7 +732,17 @@ Browser checks (synthetic Kestrel project, scratch copy, GitHub mocked, no netwo
 - **Scale:** the graph payload for 4,600 synthetic artifacts built in 0.26 s; the page draws at most 120 cards around one artifact.
 - Impeccable detector: no findings on `styles.css` and `app.js`.
 
-Deviations: the graph uses fixed columns by kind with native scrolling instead of the evidence explorer's layered layout and zoom; the full explorer remains under **Open evidence explorer**.
+Final review fixes (each with a test that failed first):
+- Code context no longer truncates the section's own evidence: it uses only the room left in the prompt.
+- Reading again at a new commit leaves unchanged files current (the commit and branch moved out of the hashed attributes).
+- IDs never match inside longer tokens (`RUN-5` is not `UN-5`, `XSRS-12` is not `SRS-12`).
+- GitHub links on Azure DevOps items never reach the model.
+- Removing a repository during a read is refused cleanly and leaves no evidence; reads, removals and drafts share the project lock.
+- The search index opens read-only from a folder whose name contains `#`, and removed text is overwritten.
+- A test now proves the manifest never stores the index path.
+- Keyboard focus stays on the chosen graph card (checked in the browser).
+
+Deviations: the graph uses fixed columns by kind with native scrolling instead of the evidence explorer's layered layout and zoom; the full explorer remains under **Open evidence explorer**. Spec §6.4 asked for the ported renderer with zoom and keyboard pan: the owner should confirm this choice.
 
 Known issues: code the authors did not tag does not link; suggested links arrive with the AI questions in the next PR. Pending live verification: reading a real GitHub repository with a real token (tests use mocked GitHub only).
 

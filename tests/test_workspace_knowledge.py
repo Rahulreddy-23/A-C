@@ -246,3 +246,40 @@ def test_drafts_and_redrafts_get_code_context(workspace, monkeypatch) -> None:
     workspace.draft("owner", "sad", "mock")
     index = str(workspace.root / "knowledge.sqlite")
     assert [p.get(KNOWLEDGE_PARAM) for p in seen] == [index, index]
+
+
+def test_removing_a_repository_while_it_is_read_leaves_nothing(workspace, monkeypatch) -> None:
+    import dhf.workspace
+
+    workspace.add_repo("owner", RepoInput(repo=REPO))
+    real = dhf.workspace.build_knowledge
+
+    def racing(*args, **kwargs):
+        workspace.remove_repo("owner", REPO)  # someone selects Remove during the read
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("dhf.workspace.build_knowledge", racing)
+    with respx.mock(assert_all_called=False) as wire:
+        github(wire)
+        with pytest.raises(WorkspaceError, match="removed"):
+            workspace.fetch_repo("owner", REPO)
+    assert workspace.repos("owner") == []
+    assert workspace.knowledge_params() == {}
+    graph = workspace.project_graph("owner")
+    assert not [a for a in graph["artifacts"] if a["type"] == "code_file"]
+
+
+def test_removed_repository_text_is_overwritten(workspace) -> None:
+    workspace.add_repo("owner", RepoInput(repo=REPO))
+    with workspace.index() as index:  # a repository large enough to span many pages
+        index.executemany(
+            "INSERT INTO chunks(chunk_id, artifact, repo, lines, text) VALUES (?,?,?,?,?)",
+            [
+                (f"c{n}", "CODE:x", REPO, "1-60", f"def latched_{n}(): ...\n" * 120)
+                for n in range(60)
+            ],
+        )
+    path = workspace.root / "knowledge.sqlite"
+    assert b"def latched_7" in path.read_bytes()
+    workspace.remove_repo("owner", REPO)
+    assert b"def latched_" not in path.read_bytes()

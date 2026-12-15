@@ -67,7 +67,7 @@ uv run dhf serve --project-id my-project
 ### 4. Your first project
 
 1. The **Projects** page opens and lists `my-project`, with no release yet. Open it, then enter its name and release under **Settings → Project**, or select **Create project** for a new one. The release (for example `1.1`) decides which test results count.
-2. Under **Settings → Azure DevOps**, enter:
+2. Under **Inputs → Azure DevOps**, enter:
    - the organization URL (`https://dev.azure.com/<org>`)
    - the project name
    - how to select requirements: a saved query, WIQL, an area path or work item IDs
@@ -75,7 +75,7 @@ uv run dhf serve --project-id my-project
 
    Then **Save connection** and **Test connection**.
 3. Open a document from the left menu, or from a cell on the Projects page. Select **Fetch requirements**, then **Add files** for its inputs (see [Document inputs](#document-inputs)).
-4. Select **Generate draft**. It uses `DHF_PROVIDER` from `.env`: `mock` by default, which needs no keys.
+4. Select **Generate draft**. It uses the project's choice under **Settings → AI drafting**: **Offline rules** by default, which needs no keys. To draft with GitHub Copilot, save a Copilot token under **Inputs → GitHub**, select **Check Copilot** to see this month's Copilot requests, then choose **GitHub Copilot** in Settings.
 5. Under **Review**:
    - decide the AI suggestions, one at a time or in bulk with one rationale
    - write the sections only a person can write
@@ -104,7 +104,7 @@ Your `.env` and everything under `out\` are kept.
 | The page shows any other sign-in message, such as "Open the one-time access link that dhf serve printed" | That page comes from older code. Stop every window running `dhf serve`, then [update to the latest version](#update-to-the-latest-version) and start once. |
 | "Port 8765 is already in use, probably by another DHF workspace." | A workspace is still running, for example from `setup.ps1 -Start` in another window. Stop it with Ctrl+C there, or add `--port 8766`. |
 | "Saving a PAT needs APP_ENCRYPTION_KEY in .env" | Stop the workspace, run `uv run dhf setup`, then start it again. |
-| "The saved PAT cannot be decrypted. Save a replacement." | The key in `.env` changed. Enter the PAT again under **Settings → Azure DevOps**. |
+| "The saved PAT cannot be decrypted. Save a replacement." | The key in `.env` changed. Enter the PAT again under **Inputs → Azure DevOps**. |
 | `dhf` is not recognized | Run it through `uv run` from the `A-C` folder. |
 
 To run the real project from the command line on the office laptop (read-only Azure DevOps, drafting through GitHub Copilot), follow [docs/OFFICE_LAPTOP_GUIDE.md](docs/OFFICE_LAPTOP_GUIDE.md).
@@ -131,10 +131,13 @@ It opens on **Projects**: one row per project and one cell per document (SAD, SD
 |---|---|
 | **Projects** | See every project and the state of each of its documents, create, open, archive and restore projects. Each keeps its own Azure DevOps connections, inputs, drafts and approvals. |
 | **Overview** | See one project's requirements, coverage at each trace level, latest results, documentation and traceability completeness, gaps by category, and each document's status. |
-| **Documents** | For SAD, SDD, SSTR, DRR and sFMEA: choose the requirements source, add existing documents and evidence, then **Generate draft** and download Word. DRR collects inputs only for now. |
+| **Documents** | For SAD, SDD, SSTR, DRR and sFMEA, five steps: Inputs, Evidence, Draft, Review, Approve. Read what changed since the last version in the browser, or download Word with tracked changes. DRR collects inputs only for now. |
+| **Sources** | Every uploaded file, by document, with the secrets redacted from it. |
+| **Azure DevOps** | The project's read-only connection and PAT. |
+| **GitHub** | The Copilot token for AI drafting and the repository token for code, with their checks, expiry and GitHub's monthly Copilot allowance. GitHub is only read. |
 | **Traceability** | Check requirements, design, code, verification and risk coverage in a filterable RTM, gaps grouped by what is missing, and the trace graph. Export the RTM as CSV. |
 | **Review** | Accept or reject AI suggestions one at a time or in bulk with one rationale, write the sections only people can write, see tracked changes, and record the eQMS approval. |
-| **Settings** | Set the project's Azure DevOps connection and PAT, check the AI configuration, and edit or archive the project. |
+| **Settings** | Choose Offline rules or GitHub Copilot for drafting, see the credits left, and edit or archive the project. |
 
 ### Document inputs
 
@@ -158,7 +161,7 @@ Drafts are saved under `out/workspaces/<project-id>/<document>/drafts/`. After e
 ### Access and tokens
 
 - **Access link:** the local workspace uses a one-time access link for the owner. Add local members with repeated `--member` flags; each member gets their own link.
-- **PATs:** they are encrypted with `APP_ENCRYPTION_KEY` and never shown again. PAT changes are attributed to the signed-in local session, and the browser shows an expiry when you supply one from Azure DevOps.
+- **PATs and GitHub tokens:** they are encrypted with `APP_ENCRYPTION_KEY` and never shown again; the page shows only the last four characters. PAT changes are attributed to the signed-in local session, and the browser shows an expiry when you supply one from Azure DevOps.
 - **Future work:** hosted organization sign-in and Key Vault integration. See the [Microsoft PAT documentation](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops).
 
 ## Configuration
@@ -167,12 +170,12 @@ Settings are read from `.env`, which git ignores and `dhf setup` creates. The de
 
 | Setting | Purpose |
 |---|---|
-| `APP_ENCRYPTION_KEY` | Encrypts saved PATs. `dhf setup` fills it in; keep it unchanged. |
+| `APP_ENCRYPTION_KEY` | Encrypts saved PATs and GitHub tokens. `dhf setup` fills it in; keep it unchanged. |
 | `APP_ADO_MAPPING` | Optional custom Azure DevOps work-item mapping for the browser workspace. |
-| `DHF_PROVIDER` | The AI provider for drafting (see [AI providers](#ai-providers)). |
+| `DHF_PROVIDER` | The default AI provider for drafting (see [AI providers](#ai-providers)). A project's choice under **Settings → AI drafting** overrides it. |
 | `ADO_*`, `APP_ADO_PAT` | Command-line ingest only. The defaults point at the local Azure DevOps mock. |
 
-Enter Azure DevOps credentials in the browser, never in `.env`. AI credentials go in `.env`.
+Enter Azure DevOps and GitHub credentials in the browser, never in `.env`. Other AI credentials go in `.env`.
 
 ## Commands
 

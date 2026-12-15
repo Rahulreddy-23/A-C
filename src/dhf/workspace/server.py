@@ -25,7 +25,14 @@ from dhf.serve import LocalServer, LoopbackHandler
 from dhf.trace import results_summary
 from dhf.workspace import Workspace, github
 from dhf.workspace.insights import dashboard, review_items
-from dhf.workspace.sources import ConnectionInput, ProjectInput, WorkspaceError, now
+from dhf.workspace.page import assemble_page
+from dhf.workspace.sources import (
+    ConnectionInput,
+    GitHubTokenInput,
+    ProjectInput,
+    WorkspaceError,
+    now,
+)
 from dhf.workspace.uploads import ALLOWED_TYPES, MAX_FILE_BYTES
 
 USED_LINK = (
@@ -84,7 +91,7 @@ def make_workspace_server(
     jobs: dict[tuple[str, str], dict] = {}
     lock, drafting = threading.Lock(), threading.Lock()
     cookie_name = "dhf_session_" + secrets.token_hex(8)
-    page = Path("specs/render/workspace.html").read_bytes()
+    page = assemble_page()
 
     def discover() -> dict[str, Path]:
         """Workspaces this owner started, side by side with the first project's folder."""
@@ -142,13 +149,17 @@ def make_workspace_server(
 
     def start_draft(pid: str, workspace: Workspace, actor: str, doc: str, fresh: bool) -> dict:
         workspace.document(doc)
+        provider = workspace.ai_provider() or setting("DHF_PROVIDER", "mock")
+        with lock:
+            signed_in = tokens.get(actor)
+        # The person's GitHub sign-in, else the project's visible Copilot token, else .env.
+        # Decrypted before the lock is taken, so a bad key cannot leave drafting locked.
+        token = signed_in or (workspace.github_token("copilot") if provider == "copilot" else None)
         if not drafting.acquire(blocking=False):
             raise WorkspaceError(409, "Another draft is being prepared. Try again when it ends.")
-        provider = setting("DHF_PROVIDER", "mock")
         job = {"state": "running", "provider": provider, "started_at": now()}
         with lock:
             jobs[(pid, doc)] = job
-            token = tokens.get(actor)
 
         def work() -> None:
             try:
@@ -176,15 +187,37 @@ def make_workspace_server(
         with lock:
             return dict(job)
 
-    def ai_settings() -> dict:
-        provider = setting("DHF_PROVIDER", "mock")
+    def ai_settings(workspace: Workspace, actor: str) -> dict:
+        chosen = workspace.ai_provider()
+        provider = chosen or setting("DHF_PROVIDER", "mock")
         llm = LLM(provider)
         try:
             budget = llm.budget_status()
         except ValueError:
             budget = {}
+        with lock:
+            signed_in = tokens.get(actor)
+        saved = workspace.github_public(actor)
+        project = next((r for r in saved if r["slot"] == "copilot"), None)
+        environment = setting("COPILOT_GITHUB_TOKEN")
+        if signed_in:  # with GitHub sign-in on, the actor is the GitHub login
+            identity = {"kind": "github_sign_in", "mask": "…" + signed_in[-4:], "login": actor}
+        elif project and project["mask"]:
+            login = project["checked"].get("login")
+            identity = {"kind": "project_token", "mask": project["mask"], "login": login}
+        elif environment:
+            identity = {"kind": "environment", "mask": "…" + environment[-4:], "login": None}
+        else:
+            identity = {"kind": "none", "mask": None, "login": None}
         return {
             "provider": provider,
+            "github": [
+                {k: row[k] for k in ("slot", "mask", "expiry", "checked", "same_as_copilot")}
+                for row in saved
+            ],
+            "source": "project" if chosen else "environment",
+            "choices": ["mock", "copilot"],
+            "identity": identity,
             "model": llm.model,
             "real_data_approval": llm.real_data_approval,
             "budget": budget,
@@ -209,7 +242,8 @@ def make_workspace_server(
             try:
                 self.route()
             except WorkspaceError as error:
-                self.json(error.status, {"error": str(error), "action": error.action})
+                body = {"error": str(error), "action": error.action}
+                self.json(error.status, {**body, "url": error.url} if error.url else body)
             except ValidationError as error:
                 field = next((str(e["loc"][0]) for e in error.errors() if e.get("loc")), "")
                 named = f"Check the {field.replace('_', ' ')} field." if field else ""
@@ -375,9 +409,12 @@ def make_workspace_server(
             if self.command == "GET" and path in ("", "/"):
                 documents = [light(d) for d in workspace.documents(actor)]
                 graph = workspace.project_graph(actor)
+                ai = ai_settings(workspace, actor)
                 provenance = {
                     **workspace.provenance(),
-                    "provider": setting("DHF_PROVIDER", "mock"),
+                    "provider": ai["provider"],
+                    "ai_login": ai["identity"]["login"],
+                    "github": ai["github"],
                     "artifacts": len(graph["artifacts"]),
                     "synthetic": bool(graph["artifacts"])
                     and all(a["attributes"].get("synthetic") for a in graph["artifacts"]),
@@ -398,10 +435,12 @@ def make_workspace_server(
                 return self.json(
                     200,
                     {
-                        "ai": ai_settings(),
+                        "ai": ai_settings(workspace, actor),
                         "encryption_configured": bool(setting("APP_ENCRYPTION_KEY")),
                         "connections": [workspace.public_connection(row) for row in rows],
                         "audit": workspace.state(actor, "sad")["audit"],
+                        "github": workspace.github_public(actor),
+                        "github_audit": workspace.github_activity(actor),
                     },
                 )
             if self.command == "GET" and path == "/rtm.csv":
@@ -457,6 +496,25 @@ def make_workspace_server(
                         201 if action == "fetch" else 200,
                         workspace.fetch_or_test(actor, cid, doc, fetch=action == "fetch"),
                     )
+            if path == "/ai" and self.command == "POST":
+                provider = self.json_body().get("provider")
+                with lock:
+                    signed_in = bool(tokens.get(actor))
+                workspace.set_ai_provider(actor, str(provider), signed_in)
+                return self.json(200, ai_settings(workspace, actor))
+            github = re.fullmatch(r"/github/(copilot|repositories)(?:/(test|check))?", path)
+            if github:
+                slot, step = github.groups()
+                if step is None and self.command == "POST":
+                    change = GitHubTokenInput.model_validate({**self.json_body(), "slot": slot})
+                    return self.json(200, workspace.save_github(actor, change))
+                if step is None and self.command == "DELETE":
+                    workspace.remove_github(actor, slot)
+                    return self.json(200, {"removed": slot})
+                if step == "test" and self.command == "POST":
+                    return self.json(200, workspace.test_github(actor, slot))
+                if step == "check" and slot == "copilot" and self.command == "POST":
+                    return self.json(200, workspace.check_copilot(actor))
             document = re.fullmatch(r"/documents/([a-z]+)/(\w+)(?:/([\w.-]+))?", path)
             if document:
                 return self.document_route(pid, workspace, actor, *document.groups())
@@ -507,6 +565,8 @@ def make_workspace_server(
                     return self.reply(200, page_html.encode(), "text/html; charset=utf-8")
                 if action == "changes":
                     return self.json(200, workspace.changes(actor, doc))
+                if action == "redline":
+                    return self.json(200, workspace.redline(actor, doc))
                 if action == "draft":
                     with lock:
                         job = dict(jobs.get((pid, doc)) or {})

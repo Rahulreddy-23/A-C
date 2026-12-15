@@ -57,6 +57,33 @@ def destination_fingerprint(token: str | None = None) -> str:
         raise ValueError(f"Could not reach GitHub Copilot ({type(exc).__name__})") from None
 
 
+async def _allowance(client: CopilotClient) -> dict:
+    from copilot.rpc import AccountGetQuotaRequest
+
+    # The account the client signed in with; experimental in the SDK, so callers treat a
+    # failure as "unknown", never as zero.
+    result = await client.rpc.account.get_quota(AccountGetQuotaRequest(), timeout=30)
+    snapshots = {}
+    for name, snap in result.quota_snapshots.items():
+        snapshots[name] = {
+            "included": snap.entitlement_requests,
+            "used": snap.used_requests,
+            "remaining_percent": snap.remaining_percentage,
+            "unlimited": snap.is_unlimited_entitlement,
+            "overage": snap.overage,
+            "reset": snap.reset_date,
+        }
+    return snapshots
+
+
+def copilot_allowance(token: str | None = None) -> dict:
+    """GitHub's own count of this account's Copilot requests this month. Spends none."""
+    try:
+        return _with_client(_allowance, token)
+    except Exception as exc:
+        raise ValueError(f"Could not read the Copilot allowance ({type(exc).__name__})") from None
+
+
 class CopilotAdapter:
     def __init__(self, github_token: str | None = None) -> None:
         self.github_token = github_token

@@ -25,6 +25,7 @@ from dhf.review import (
 from dhf.trace import coverage, rtm
 from dhf.workspace import Workspace
 from dhf.workspace.insights import dashboard, describe, gap_groups, requirement_trace
+from dhf.workspace.page import assemble_page
 from dhf.workspace.server import cell_text, make_workspace_server
 from dhf.workspace.sources import ProjectInput, WorkspaceError
 
@@ -100,8 +101,15 @@ def test_every_finding_rule_has_exactly_one_gap_category() -> None:
     assert sorted(assigned) == sorted(set(assigned)) and set(assigned) == rules
 
 
+def test_assembled_page_inlines_every_part() -> None:
+    page = assemble_page().decode("utf-8")
+    assert 'src="app.js"' not in page and 'href="styles.css"' not in page
+    assert page.count("<script>") == 1 and "{{BD_LOGO}}" not in page
+    assert 'src="data:image/png;base64,' in page
+
+
 def test_workspace_page_routes_exist_and_load_nothing_external() -> None:
-    page = Path("specs/render/workspace.html").read_text(encoding="utf-8")
+    page = assemble_page().decode("utf-8")
     assert not re.search(r"""(?:src|href|action)=["']?(?:https?:)?//""", page)
     for route in set(re.findall(r'href="#/([a-z]+)', page)):
         assert route + ":" in page  # each linked area has a page handler
@@ -371,6 +379,43 @@ def test_bulk_review_redraft_changes_and_rtm_export(tmp_path, monkeypatch) -> No
     assert workspace.manifest("sstr")["params"]["release"] == "2.1"
     fresh = workspace.draft("owner", "sstr", "mock", fresh=True)
     assert fresh["redrafted"] and fresh["version"] == 3
+
+
+def test_redline_preview_shows_tracked_paragraphs(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path / "llm"))
+    workspace = Workspace(tmp_path / "w", "w", "owner", ["peer"])
+    workspace.save_details("owner", ProjectInput(name="W", release="2.0"))
+    with pytest.raises(WorkspaceError, match="Generate a draft first"):
+        workspace.redline("owner", "sstr")
+    graph = ingest_fixtures()
+    for item in graph["artifacts"]:
+        item["attributes"]["synthetic"] = True
+    monkeypatch.setattr(Workspace, "graph", lambda self, actor, doc: graph)
+    workspace.draft("owner", "sstr", "mock")
+    first = workspace.redline("owner", "sstr")
+    assert first["version"] == 1 and first["has_base"] is False
+    assert first["counts"] == {"inserted": 0, "deleted": 0, "tables_edited": 0}
+    assert first["items"] and {i["change"] for i in first["items"]} == {"equal"}
+    workspace.save_details("owner", ProjectInput(name="W", release="2.1"))
+    workspace.draft("owner", "sstr", "mock")
+    after = workspace.redline("owner", "sstr")
+    assert after["version"] == 2 and after["has_base"] is True
+    assert after["counts"] == {"inserted": 0, "deleted": 0, "tables_edited": 1}
+    assert {i["change"] for i in after["items"]} <= {"insert", "delete", "equal", "skip"}
+    assert any(i["change"] == "skip" for i in after["items"])
+    for skip in (i for i in after["items"] if i["change"] == "skip"):  # opens in place
+        assert skip["skipped"] > 0 and len(skip["hidden"]) == skip["skipped"]
+        assert {i["change"] for i in skip["hidden"]} == {"equal"}
+    run = 0
+    for i in after["items"]:  # no run of more than 6 unchanged paragraphs is shown
+        run = run + 1 if i["change"] == "equal" and not i["previous_rows"] else 0
+        assert run <= 6
+    (table,) = [i for i in after["items"] if i["previous_rows"]]  # the release cell changed
+    assert table["change"] == "equal" and table["type"] == "table"
+    assert any(r[0] == "2.0" for r in table["previous_rows"])
+    assert any(r[0] == "2.1" for r in table["rows"])
+    with pytest.raises(WorkspaceError):
+        workspace.redline("stranger", "sstr")
 
 
 def test_rtm_cells_never_run_as_spreadsheet_formulas() -> None:

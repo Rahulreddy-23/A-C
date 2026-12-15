@@ -19,9 +19,10 @@ from dhf.generate import generate_document
 from dhf.generate.support import support_comments
 from dhf.graph import Store, diff_graph
 from dhf.impact import impact, regenerate
+from dhf.ingest.github import GitHubError, GitHubReader, token_type
 from dhf.llm import LLM, canonical
 from dhf.models.evidence import validate_graph
-from dhf.render import render_docx
+from dhf.render import paragraph_diff, render_docx
 from dhf.render.explorer import evidence_findings
 from dhf.review import (
     author_section,
@@ -35,6 +36,7 @@ from dhf.workspace.sources import (
     DOC_TYPES,
     REQUIREMENT_TYPES,
     ConnectionInput,
+    GitHubTokenInput,
     ProjectInput,
     WorkspaceADO,
     WorkspaceError,
@@ -94,6 +96,19 @@ CREATE TABLE IF NOT EXISTS input_uploads (
     document_type TEXT NOT NULL, role TEXT NOT NULL, filename TEXT NOT NULL,
     digest TEXT NOT NULL, blocks TEXT NOT NULL, redactions INTEGER NOT NULL,
     uploaded_at TEXT NOT NULL, UNIQUE (project_id, document_type, role, filename, digest)
+);
+CREATE TABLE IF NOT EXISTS github_connections (
+    project_id TEXT NOT NULL REFERENCES projects(id), slot TEXT NOT NULL,
+    api_url TEXT NOT NULL, encrypted_token BLOB, token_last4 TEXT, token_type TEXT,
+    saved_at TEXT NOT NULL, expiry TEXT, checked TEXT NOT NULL DEFAULT '{}',
+    same_as_copilot INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, slot)
+);
+CREATE TABLE IF NOT EXISTS project_settings (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id), ai_provider TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS github_audit (
+    id INTEGER PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+    slot TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL
 );
 """
 CONNECTION_FIELDS = (
@@ -257,6 +272,211 @@ class Workspace:
                 self.audit(db, cid, actor, action, at)
             return self.public_connection(self.connection(db, cid))
 
+    # GitHub: the Copilot token drafts; the repositories token only ever reads code.
+    def github_row(self, db: sqlite3.Connection, slot: str) -> sqlite3.Row | None:
+        return db.execute(
+            "SELECT * FROM github_connections WHERE project_id=? AND slot=?",
+            (self.project_id, slot),
+        ).fetchone()
+
+    def log_github(self, db: sqlite3.Connection, slot: str, actor: str, action: str) -> None:
+        db.execute(
+            "INSERT INTO github_audit(project_id,slot,actor,action,at) VALUES (?,?,?,?,?)",
+            (self.project_id, slot, actor, action, now()),
+        )
+
+    def public_github(self, db: sqlite3.Connection, slot: str) -> dict:
+        row = self.github_row(db, slot)
+        assert row is not None
+        source = self.github_row(db, "copilot") if row["same_as_copilot"] else row
+        return {
+            "slot": slot,
+            "api_url": row["api_url"],
+            "mask": "…" + source["token_last4"] if source and source["token_last4"] else None,
+            "token_type": source["token_type"] if source else None,
+            "saved_at": row["saved_at"],
+            "expiry": source["expiry"] if source else None,
+            "checked": json.loads(row["checked"]),
+            "same_as_copilot": bool(row["same_as_copilot"]),
+        }
+
+    def github_public(self, actor: str) -> list[dict]:
+        self.require_member(actor)
+        with self.database() as db:
+            slots = db.execute(
+                "SELECT slot FROM github_connections WHERE project_id=? ORDER BY slot",
+                (self.project_id,),
+            ).fetchall()
+            return [self.public_github(db, row["slot"]) for row in slots]
+
+    def github_activity(self, actor: str) -> list[dict]:
+        self.require_member(actor)
+        with self.database() as db:
+            rows = db.execute(
+                """SELECT slot, actor, action, at FROM github_audit WHERE project_id=?
+                   ORDER BY id DESC LIMIT 20""",
+                (self.project_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def github_token(self, slot: str) -> str | None:
+        """Server-internal: never part of a response, log or model request."""
+        with self.database() as db:
+            row = self.github_row(db, slot)
+            if row is not None and row["same_as_copilot"]:
+                row = self.github_row(db, "copilot")
+        if row is None or not row["encrypted_token"]:
+            return None
+        try:
+            return self.cipher().decrypt(row["encrypted_token"]).decode()
+        except InvalidToken:
+            raise WorkspaceError(
+                503,
+                "The saved GitHub token cannot be decrypted. Save a replacement.",
+                "Replace token",
+            ) from None
+
+    def save_github(self, actor: str, change: GitHubTokenInput) -> dict:
+        self.require_member(actor)
+        values = change.validated()
+        slot, token = values["slot"], values["token"]
+        kind = token_type(token) if token else None
+        if slot == "copilot" and kind == "classic":
+            raise WorkspaceError(
+                422,
+                "GitHub Copilot does not accept classic tokens (ghp_). Create a fine-grained "
+                "token owned by your personal account with the Copilot Requests permission.",
+                "Replace token",
+            )
+        encrypted = self.cipher().encrypt(token.encode()) if token else None
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if values["same_as_copilot"]:
+                source = self.github_row(db, "copilot")
+                if source is None:
+                    raise WorkspaceError(400, "Save the Copilot token first.")
+                values["api_url"] = source["api_url"]  # the token only goes to its own API
+            db.execute(
+                """INSERT INTO github_connections (project_id, slot, api_url, encrypted_token,
+                   token_last4, token_type, saved_at, expiry, checked, same_as_copilot)
+                   VALUES (?,?,?,?,?,?,?,?,'{}',?)
+                   ON CONFLICT (project_id, slot) DO UPDATE SET api_url=excluded.api_url,
+                   encrypted_token=excluded.encrypted_token, token_last4=excluded.token_last4,
+                   token_type=excluded.token_type, saved_at=excluded.saved_at,
+                   expiry=excluded.expiry, checked='{}',
+                   same_as_copilot=excluded.same_as_copilot""",
+                (
+                    self.project_id,
+                    slot,
+                    values["api_url"],
+                    encrypted,
+                    token[-4:] if token else None,
+                    kind,
+                    now(),
+                    values["expiry"],
+                    int(values["same_as_copilot"]),
+                ),
+            )
+            self.log_github(db, slot, actor, "saved")
+            return self.public_github(db, slot)
+
+    def record_github_check(self, actor: str, slot: str, found: dict, action: str) -> dict:
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self.github_row(db, slot)
+            if row is None:
+                raise WorkspaceError(404, "No token is saved there.")
+            checked = {**json.loads(row["checked"]), **found}
+            db.execute(
+                """UPDATE github_connections SET checked=?, expiry=coalesce(?, expiry)
+                   WHERE project_id=? AND slot=?""",
+                (json.dumps(checked), found.get("expiry"), self.project_id, slot),
+            )
+            self.log_github(db, slot, actor, action)
+            return self.public_github(db, slot)
+
+    def test_github(self, actor: str, slot: str) -> dict:
+        """Who the token is, when it expires and what it may read: one GET /user."""
+        self.require_member(actor)
+        token = self.github_token(slot)
+        if token is None:
+            raise WorkspaceError(400, "Save a token first.")
+        with self.database() as db:
+            row = self.github_row(db, slot)
+            if row is not None and row["same_as_copilot"]:
+                row = self.github_row(db, "copilot")  # a reused token goes to its own API only
+        assert row is not None
+        reader = GitHubReader(row["api_url"], token)
+        try:
+            me = reader.whoami()
+        except GitHubError as error:
+            raise WorkspaceError(error.status, str(error), error.action, error.url) from None
+        finally:
+            reader.close()
+        return self.record_github_check(actor, slot, {**me, "at": now(), "ok": True}, "tested")
+
+    def check_copilot(self, actor: str) -> dict:
+        """Whether Copilot takes the token, whether that account is cleared for company
+        evidence, and GitHub's own count of this month's Copilot requests."""
+        self.require_member(actor)
+        token = self.github_token("copilot")
+        if token is None:
+            raise WorkspaceError(400, "Save the Copilot token first.")
+        from dhf.llm.adapters import copilot
+
+        try:
+            fingerprint = copilot.destination_fingerprint(token)
+        except ValueError as error:
+            raise WorkspaceError(422, str(error)) from None
+        try:
+            allowance = copilot.copilot_allowance(token)
+        except ValueError:
+            allowance = None  # unknown, never zero; drafting does not depend on it
+        cleared = setting("DHF_REAL_DATA_DESTINATION_SHA256").lower()
+        result = {
+            "ok": True,
+            "cleared": fingerprint in [value.strip() for value in cleared.split(",")],
+            "fingerprint": fingerprint,
+            "allowance": allowance,
+            "at": now(),
+        }
+        return self.record_github_check(actor, "copilot", {"copilot": result}, "checked_copilot")
+
+    def ai_provider(self) -> str | None:
+        """This project's choice; None means the DHF_PROVIDER default applies."""
+        with self.database() as db:
+            row = db.execute(
+                "SELECT ai_provider FROM project_settings WHERE project_id=?", (self.project_id,)
+            ).fetchone()
+        return row["ai_provider"] if row else None
+
+    def set_ai_provider(self, actor: str, provider: str, signed_in: bool = False) -> None:
+        self.require_member(actor)
+        if provider not in ("mock", "copilot"):
+            raise WorkspaceError(400, "Choose Offline rules or GitHub Copilot.")
+        if provider == "copilot" and not (
+            signed_in or self.github_token("copilot") or setting("COPILOT_GITHUB_TOKEN")
+        ):
+            raise WorkspaceError(422, "Save a Copilot token first.", "Open GitHub")
+        with self.database() as db:
+            db.execute(
+                """INSERT INTO project_settings(project_id, ai_provider) VALUES (?,?)
+                   ON CONFLICT(project_id) DO UPDATE SET ai_provider=excluded.ai_provider""",
+                (self.project_id, provider),
+            )
+
+    def remove_github(self, actor: str, slot: str) -> None:
+        self.require_member(actor)
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            gone = db.execute(
+                "DELETE FROM github_connections WHERE project_id=? AND slot=?",
+                (self.project_id, slot),
+            ).rowcount
+            if not gone:
+                raise WorkspaceError(404, "No token is saved there.")
+            self.log_github(db, slot, actor, "removed")
+
     def remove_pat(self, actor: str, cid: str) -> dict:
         self.require_member(actor)
         at = now()
@@ -360,6 +580,7 @@ class Workspace:
             # Read active credentials before constructing evidence. Only sanitized blocks
             # and a digest of those blocks are persisted.
             tokens = [self.credential(row) for row in self.connections(db)]
+            tokens += [self.github_token(slot) for slot in ("copilot", "repositories")]
             upload = parse_upload(filename, raw, [token for token in tokens if token])
             row = {
                 "id": uuid4().hex,
@@ -680,6 +901,60 @@ class Workspace:
                 }
                 for id, a in nodes.items()
             },
+        }
+
+    def redline(self, actor: str, doc: str) -> dict:
+        """The latest draft against the text it replaced, paragraph by paragraph, as the
+        Word redline shows it. A table whose cells changed keeps its previous rows. Long
+        unchanged runs fold to their first and last three."""
+        self.require_member(actor)
+        self.document(doc)
+        manifest = self.manifest(doc)
+        if manifest is None:
+            raise WorkspaceError(404, "Generate a draft first.")
+        out = self.drafts_dir(doc)
+        previous = out / f"{doc}.previous.md"
+        base = previous.read_text(encoding="utf-8") if previous.is_file() else ""
+        diff = paragraph_diff(base, (out / f"{doc}.md").read_text(encoding="utf-8"))
+        items: list[dict] = []
+        run: list[dict] = []
+
+        def flush() -> None:
+            if base and len(run) > 6:
+                hidden = run[3:-3]
+                skip = {"change": "skip", "type": "skip", "text": None, "rows": None}
+                skip |= {"previous_rows": None, "skipped": len(hidden), "hidden": hidden}
+                items.extend([*run[:3], skip, *run[-3:]])
+            else:
+                items.extend(run)
+            run.clear()
+
+        edited = 0
+        for entry in diff:
+            block = entry["block"]
+            before = entry.get("previous_rows")
+            item = {
+                "change": entry["change"],
+                "type": block["type"],
+                "text": block.get("text"),
+                "rows": block.get("rows"),
+                "previous_rows": before if before != block.get("rows") else None,
+                "skipped": None,
+            }
+            if entry["change"] == "equal" and item["previous_rows"] is None:
+                run.append(item)
+                continue
+            edited += item["previous_rows"] is not None
+            flush()
+            items.append(item)
+        flush()
+        changes = [e["change"] for e in diff]
+        counts = {"inserted": changes.count("insert"), "deleted": changes.count("delete")}
+        return {
+            "version": manifest["doc_version"],
+            "has_base": bool(base),
+            "counts": {**counts, "tables_edited": edited},
+            "items": items,
         }
 
     def rerender(self, doc: str, markdown: str, manifest: dict, redline: bool = True) -> None:

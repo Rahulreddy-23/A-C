@@ -1,209 +1,3 @@
-<!doctype html>
-<html lang="en" data-theme="light">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DHF Automation</title>
-<style>
-:root{color-scheme:light;
---primary:#315cbb;--primary-ink:#ffffff;--primary-hover:#284d9e;--ink:#22262e;--muted:#535c6c;--paper:#fafbfc;--surface:#ffffff;
---chrome:#f0f2f5;--line:#d8dde5;--line-soft:#e8ebf0;--nav-active:#e1e7f0;--selection:#edf2ff;
---warn:#935015;--warn-wash:#fbf1e4;--gap:#a54420;--gap-wash:#fbebe5;--stale:#704a93;--stale-wash:#f3edf9;--ok:#28634e;--ok-wash:#e8f3ee;
---fill-warn:#b8732a;--fill-ok:#28634e;--control:#858e9e;--drawer:0 8px 24px rgb(20 35 55 / .18)}
-:root[data-theme=dark]{color-scheme:dark;
---primary:#8aa9ee;--primary-ink:#0f1726;--primary-hover:#a3bcf3;--ink:#e6e8ec;--muted:#a6aebb;--paper:#15181d;--surface:#1b1f26;
---chrome:#20252d;--line:#363c48;--line-soft:#2b3039;--nav-active:#2c3442;--selection:#25314a;
---warn:#e7ab6b;--warn-wash:#33271a;--gap:#f19478;--gap-wash:#3a2420;--stale:#c8a8ec;--stale-wash:#2f2440;--ok:#7cc7a1;--ok-wash:#1d3229;
---fill-warn:#d79a55;--fill-ok:#5fae86;--control:#6b7383;--drawer:0 8px 24px rgb(0 0 0 / .5)}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-html,body{height:100%}
-body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;caret-color:var(--primary);accent-color:var(--primary);scrollbar-color:var(--line) transparent}
-::selection{background:var(--selection);color:var(--ink)}
-a{color:var(--primary);text-underline-offset:2px}
-h1,h2,h3,p,dl,dd,ul,ol{margin:0}
-ul,ol{padding:0;list-style:none}
-:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-main:focus,main:focus-visible{outline:none}
-.mono,.id,code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
-.id{font-weight:600}
-.num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums}
-.muted{color:var(--muted)}
-.s-ok{color:var(--ok)}.s-warn{color:var(--warn)}.s-gap{color:var(--gap)}.s-stale{color:var(--stale)}
-.app{display:grid;grid-template:52px minmax(0,1fr) 30px/184px minmax(0,1fr);height:100%}
-.top{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line);min-width:0}
-.brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:14px;color:var(--ink);text-decoration:none;white-space:nowrap}
-.brand-mark{display:grid;place-items:center;width:22px;height:22px;border-radius:5px;background:var(--primary);color:var(--primary-ink);font-size:12px;font-weight:700}
-.switch{display:flex;align-items:center;gap:10px;min-width:0;max-width:380px}
-.crumb{color:var(--muted)}
-.picker{position:relative;min-width:0}
-.picker summary{display:flex;align-items:center;gap:6px;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:5px;background:var(--surface);font-weight:600;cursor:pointer;list-style:none}
-.picker summary::-webkit-details-marker{display:none}
-.picker summary:hover{background:var(--chrome)}
-.picker-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:20;width:max-content;min-width:260px;max-width:min(420px,90vw);max-height:60vh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);box-shadow:var(--drawer)}
-.picker-menu a{display:flex;justify-content:space-between;gap:16px;padding:7px 10px;border-radius:5px;color:var(--ink);text-decoration:none}
-.picker-menu a:hover{background:var(--chrome)}
-.picker-menu a[aria-current=true]{background:var(--nav-active);font-weight:600}
-.picker-menu small{color:var(--muted);white-space:nowrap;font-weight:400}
-.picker-menu p{padding:4px 10px 6px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.picker-menu .all{margin-top:4px;border-top:1px solid var(--line-soft);border-radius:0}
-.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.class{color:var(--muted);font-size:12px;white-space:nowrap}
-.class.confidential{color:var(--warn)}
-.top .spacer{flex:1}
-.who{color:var(--muted);font-size:12px;white-space:nowrap}
-.top .menu{display:none}
-.rail{background:var(--chrome);border-right:1px solid var(--line);overflow:auto;padding:10px 8px 20px}
-.rail a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:5px;color:var(--ink);text-decoration:none;min-height:30px}
-.rail a:hover{background:var(--line-soft)}
-.rail a[aria-current=page]{background:var(--nav-active);font-weight:600}
-.rail a small{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:var(--muted);font-weight:400}
-.rail h2{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:16px 10px 4px}
-.rail a small.s-ok{color:var(--ok)}.rail a small.s-warn{color:var(--warn)}
-.rail a.back{justify-content:flex-start;gap:6px;color:var(--muted);font-size:12px;min-height:28px}
-.rail a.rail-end{margin-top:12px}
-.rail-project{padding:6px 10px 10px;margin-bottom:6px;border-bottom:1px solid var(--line)}
-.rail-project strong{display:block;line-height:1.35;overflow-wrap:anywhere}
-.rail-project span{color:var(--muted);font-size:12px}
-main{overflow:auto;padding:20px 28px 48px;min-width:0}
-.status{grid-column:1/-1;display:flex;align-items:center;gap:22px;padding:0 16px;background:var(--chrome);border-top:1px solid var(--line);color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden}
-.status span{overflow:hidden;text-overflow:ellipsis}
-.page{max-width:1320px;margin:0 auto}
-.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 20px;margin-bottom:18px}
-h1{font-size:22px;font-weight:650;letter-spacing:-.025em;line-height:1.25}
-.head p{color:var(--muted);margin-top:4px;max-width:90ch}
-.cols{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:0 32px;align-items:start}
-.section{border-top:1px solid var(--line);padding:12px 0 18px;min-width:0}
-.section-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:8px}
-.section-head h2{font-size:13px;font-weight:650}
-.section-head span{color:var(--muted)}
-.lead{color:var(--muted);margin:-4px 0 10px;max-width:90ch}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 12px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink);font:inherit;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
-.btn:hover{background:var(--chrome);color:var(--ink)}
-.btn:active{background:var(--line-soft)}
-.btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-ink)}
-.btn.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
-.btn.quiet{border-color:transparent;background:transparent;color:var(--primary);padding-inline:8px}
-.btn.quiet:hover{background:var(--selection)}
-.btn.danger{color:var(--gap)}
-.btn:disabled{opacity:.5;cursor:default}
-.btn[aria-busy=true]{cursor:progress}
-.btn[aria-busy=true]::after{content:"";width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
-@keyframes spin{to{transform:rotate(1turn)}}
-.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-input:not([type=checkbox]):not([type=file]),select,textarea{width:100%;min-height:32px;padding:5px 8px;border:1px solid var(--control);border-radius:5px;background:var(--surface);color:var(--ink);font:inherit}
-input:not([type=checkbox]):not([type=file]):hover,select:hover,textarea:hover{border-color:var(--ink)}
-input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--primary);outline-offset:0;border-color:var(--primary)}
-input:disabled{opacity:.6}
-textarea{min-height:72px;resize:vertical}
-input[type=checkbox]{width:16px;height:16px;margin:0}
-label{font-weight:600}
-.field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.field small,.help{color:var(--muted);font-size:12px;font-weight:400}
-.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
-.fields .wide{grid-column:1/-1}
-.form{display:grid;gap:12px;max-width:760px}
-.pat{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
-.check{display:inline-flex;align-items:center;gap:6px;font-weight:400}
-.note{padding:8px 12px;border-radius:5px;border:1px solid var(--line);background:var(--chrome);overflow-wrap:anywhere}
-.note.ok{background:var(--ok-wash);border-color:transparent;color:var(--ok)}
-.note.warn{background:var(--warn-wash);border-color:transparent;color:var(--warn)}
-.note.error{background:var(--gap-wash);border-color:transparent;color:var(--gap)}
-.note:empty{display:none}
-.table-wrap{position:relative;overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
-table{width:100%;border-collapse:collapse;text-align:left}
-th,td{padding:7px 10px;border-bottom:1px solid var(--line-soft);vertical-align:top;overflow-wrap:anywhere}
-th{position:sticky;top:0;z-index:1;background:var(--chrome);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;border-bottom-color:var(--line)}
-tbody tr:last-child td{border-bottom:0}
-tbody tr:hover td{background:var(--paper)}
-td.r,th.r{text-align:right}
-td.missing{color:var(--gap)}
-.doc-cell{display:flex;flex-direction:column;color:var(--ink);text-decoration:none;line-height:1.4;white-space:nowrap}
-.doc-cell:hover .num{text-decoration:underline}
-.project-link{font-weight:650}
-td:has(>.project-link){min-width:180px}
-.ids{display:flex;flex-wrap:wrap;gap:2px 8px}
-.bar{display:grid;grid-template-columns:minmax(110px,150px) minmax(0,1fr) minmax(108px,auto);align-items:center;gap:12px;padding:5px 0}
-.bar .track{height:6px;border-radius:3px;background:var(--chrome);overflow:hidden}
-.bar .track i{display:block;height:100%;border-radius:3px;background:var(--fill-warn)}
-.bar .track i.full{background:var(--fill-ok)}
-.bar .fig{text-align:right;color:var(--muted)}
-.figures{display:flex;flex-wrap:wrap;gap:8px 32px}
-.figures div{display:flex;flex-direction:column;color:var(--muted);font-size:12px}
-.figures b{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:20px;font-weight:650;color:var(--ink);line-height:1.3}
-.figures b.s-gap{color:var(--gap)}.figures b.s-warn{color:var(--warn)}
-.kv{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr);gap:6px 16px}
-.kv dt{color:var(--muted)}.kv dd{overflow-wrap:anywhere}
-.rows>li{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line-soft)}
-.rows>li:last-child{border-bottom:0}
-.tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px}
-.tabs a{padding:8px 12px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:600}
-.tabs a:hover{color:var(--ink)}
-.tabs a[aria-current=page]{color:var(--ink);border-bottom-color:var(--primary)}
-.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}
-.toolbar input[type=search]{max-width:280px}
-.toolbar select{width:auto;min-width:150px}
-.steps{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:6px;color:var(--muted)}
-.steps li{display:flex;align-items:center;gap:6px}
-.steps li.done{color:var(--ok)}
-.steps li.now{color:var(--ink);font-weight:600}
-.steps svg{flex:none}
-.upload{padding:10px 0;border-bottom:1px solid var(--line-soft)}
-.upload:last-child{border-bottom:0}
-.upload-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
-.file-pick{position:relative;overflow:hidden}
-.file-pick input{position:absolute;inset:0;opacity:0;cursor:pointer}
-.file-pick:focus-within{outline:2px solid var(--primary);outline-offset:2px}
-.file{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;overflow-wrap:anywhere}
-.suggestion td{padding-top:10px;padding-bottom:10px}
-.suggestion p{max-width:100ch}
-.sources{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:4px;font-size:12px;color:var(--muted)}
-.bulk{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);margin-bottom:12px}
-.empty{padding:28px 0;color:var(--muted);max-width:70ch}
-.empty h2{font-size:15px;font-weight:650;color:var(--ink);margin-bottom:4px}
-.empty .actions{margin-top:12px}
-.skeleton{display:grid;gap:10px;padding-top:6px}
-.skeleton i{display:block;height:12px;border-radius:3px;background:var(--chrome)}
-.skeleton i:nth-child(2n){width:72%}.skeleton i:nth-child(3n){width:48%}
-.startup{display:grid;place-content:center;justify-items:center;gap:16px;height:100%;padding:24px;color:var(--muted)}
-details>summary{cursor:pointer;color:var(--primary);font-weight:600}
-details[open]>summary{margin-bottom:8px}
-@media (max-width:1100px){.cols{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:760px){
-.app{grid-template-columns:minmax(0,1fr)}
-.top .menu{display:inline-flex}
-.rail{position:fixed;top:52px;bottom:30px;left:0;width:248px;z-index:10;box-shadow:var(--drawer);transform:translateX(-105%);transition:transform .18s cubic-bezier(.23,1,.32,1)}
-.rail.open{transform:none}
-main{padding:16px}
-.class,.who,.brand-name{display:none}
-.top{gap:8px;padding:0 8px}
-.switch{flex:1;max-width:none}
-.top .spacer{display:none}
-.fields,.bulk{grid-template-columns:minmax(0,1fr)}
-.bar{grid-template-columns:minmax(0,1fr) auto}.bar .track{grid-column:1/-1;grid-row:2}
-.status span:nth-child(n+3){display:none}
-}
-@media (prefers-reduced-motion:reduce){.rail{transition:none}.btn[aria-busy=true]::after{animation:none}}
-</style>
-</head>
-<body>
-<div class="startup" id="startup"><p id="startup-text" role="status">Opening the workspace…</p></div>
-<div class="app" id="app" hidden>
-<header class="top">
-<button class="btn quiet menu" id="menu" type="button" aria-controls="rail" aria-expanded="false" aria-label="Open navigation"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-<a class="brand" href="#/projects" aria-label="DHF Automation: all projects"><span class="brand-mark" aria-hidden="true">D</span><span class="brand-name">DHF Automation</span></a>
-<div class="switch" id="switch" hidden><span class="crumb" aria-hidden="true">/</span><details class="picker" id="picker"><summary id="picker-label"></summary><div class="picker-menu" id="picker-menu"></div></details></div>
-<span class="class" id="data-class"></span>
-<span class="spacer"></span>
-<button class="btn quiet" id="theme" type="button">Dark appearance</button>
-<span class="who" id="who"></span>
-</header>
-<nav class="rail" id="rail" aria-label="Workspace"></nav>
-<main id="main" tabindex="-1"></main>
-<footer class="status" id="status" aria-label="Evidence provenance"></footer>
-</div>
-<script>
 'use strict';
 (() => {
 const $ = id => document.getElementById(id);
@@ -260,6 +54,40 @@ function icon(d, size = 14) {
   return svg;
 }
 const CHECK = 'M3 8.5l3 3 7-7', CIRCLE = 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11';
+// One stroke family for the shell, drawn on a 16-unit grid.
+const ICON = {
+  overview: 'M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5H9z',
+  sources: 'M3 9.5v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3M8 2.5v7.5M5 5.5l3-3 3 3',
+  azure: 'M6.5 9.5l3-3M5.2 7.8L3.8 9.2a2.1 2.1 0 0 0 3 3l1.4-1.4M7.8 5.2l1.4-1.4a2.1 2.1 0 0 1 3 3l-1.4 1.4',
+  github: 'M5 2.75v7M5 10.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5M11 2.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5M11 5.75c0 3.25-6 1.75-6 4.5',
+  traceability: 'M4 4.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M12 9.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M4 14.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M5.5 4l5 3M5.5 12l5-3',
+  review: 'M3 2.5h10v11H3zM5.5 8.2l1.8 1.8 3.2-3.5',
+  settings: 'M2.5 4.5h11M2.5 11.5h11M10.5 3v3M5.5 10v3',
+  moon: 'M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z',
+  sun: 'M8 5.25a2.75 2.75 0 1 0 0 5.5a2.75 2.75 0 1 0 0-5.5M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9',
+  spark: 'M8 2v3M8 11v3M2 8h3M11 8h3M4.5 4.5l1.6 1.6M9.9 9.9l1.6 1.6M4.5 11.5l1.6-1.6M9.9 6.1l1.6-1.6',
+  plus: 'M8 3v10M3 8h10',
+  copy: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7',
+  x: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+  dash: 'M4.5 8h7'
+};
+const AI_NAME = {mock: 'Offline rules', copilot: 'GitHub Copilot', anthropic: 'Anthropic', openai: 'OpenAI'};
+const daysLeft = iso => iso ? Math.ceil((new Date(iso) - Date.now()) / 86400000) : null;
+const expiryText = d => d < 0 ? 'Expired' : d === 0 ? 'Expires today' : 'Expires in ' + plural(d, 'day');
+const shortDate = iso => new Date(iso).toLocaleDateString([], {day: 'numeric', month: 'short', year: 'numeric'});
+const QUOTA = {premium_interactions: 'Premium requests', chat: 'Chat requests', completions: 'Code completions'};
+// GitHub reports several Copilot quotas. Premium requests count when the plan includes them,
+// otherwise chat requests: those are what drafting spends.
+function allowanceMain(a) {
+  if (!a) return null;
+  const premium = a.premium_interactions;
+  const key = premium && (premium.included > 0 || premium.unlimited) ? 'premium_interactions' : a.chat ? 'chat' : null;
+  if (!key) return null;
+  const q = a[key];
+  return {label: QUOTA[key].toLowerCase(), included: q.included, used: q.used, unlimited: q.unlimited, left: q.unlimited ? null : Math.max(0, q.included - q.used), reset: q.reset};
+}
+const allowanceText = m => m.unlimited ? 'Unlimited ' + m.label : m.left.toLocaleString() + ' of ' + m.included.toLocaleString() + ' ' + m.label + ' left this month' + (m.reset ? ' · resets ' + shortDate(m.reset) : '');
+const copilotRow = () => ctx.project?.provenance.github?.find(g => g.slot === 'copilot');
 const web = url => /^https?:\/\//i.test(url || '') ? url : null;
 const when = value => value ? new Date(value).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '—';
 const pct = value => value === null || value === undefined ? '—' : (Math.round(value * 10) / 10).toLocaleString() + '%';
@@ -299,7 +127,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options});
   const type = response.headers.get('Content-Type') || '';
   const result = type.includes('json') ? await response.json() : {};
-  if (!response.ok) throw Object.assign(new Error(result.error || 'The request failed.'), {action: result.action, status: response.status, github: result.github});
+  if (!response.ok) throw Object.assign(new Error(result.error || 'The request failed.'), {action: result.action, status: response.status, github: result.github, url: result.url});
   return result;
 }
 const send = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value ?? {})});
@@ -315,7 +143,8 @@ async function act(button, fn, onError) {
 }
 
 /* shell */
-const PROJECT_PAGES = ['overview', 'documents', 'traceability', 'review', 'settings'];
+const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'settings'];
+const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', settings: 'Settings'};
 // Project pages carry their project in the address (#/p/<project>/<page>/<tab>), so Back,
 // bookmarks and shared links always open the same project.
 function route() {
@@ -333,61 +162,75 @@ const compact = d => ({type: d.type, stage: d.stage, future: d.future, version: 
 function docMark(d) {
   const label = d.future && !d.version ? 'Inputs only' : (STAGE[d.stage] || [d.stage])[0];
   const title = label + (d.version ? ' · draft v' + d.version : '') + (d.blockers ? ' · ' + plural(d.blockers, 'review blocker') : '') + (d.stage === 'approved' && d.approval ? ' · ' + d.approval : '');
-  if (d.stage === 'approved') return ['v' + d.version + ' ✓', 's-ok', title, label];
-  if (d.version) return ['v' + d.version, d.blockers ? 's-warn' : '', title, label];
-  return [d.future ? 'inputs only' : d.stage === 'inputs_ready' ? 'ready to draft' : 'no inputs', '', title, label];
+  if (d.stage === 'approved') return ['v' + d.version + ' approved', 'ok', title, label];
+  if (d.version) return ['v' + d.version + (d.blockers ? ' · ' + d.blockers : ''), d.blockers ? 'needs' : '', title, label];
+  return [d.future ? 'Inputs only' : d.stage === 'inputs_ready' ? 'Ready to draft' : 'No inputs', '', title, label];
 }
 const BACK = 'M10 3L5 8l5 5';
+const navLink = (path, label, glyph, extra = null) => h('a', {href: at(path), 'data-route': path}, icon(ICON[glyph], 16), h('span', {class: 'grow', text: label}), extra);
 function paintRail() {
   const r = route();
   if (!r.pid) {
     const active = ctx.projects.filter(p => !p.archived);
     $('rail').replaceChildren(...[
-      h('a', {href: '#/projects', 'data-route': 'projects'}, 'All projects', h('small', {text: String(active.length)})),
-      active.length ? h('h2', {text: 'Open a project'}) : null,
-      ...active.map(p => h('a', {href: at('overview', p.id), title: p.name}, h('span', {class: 'clip', text: p.name}), h('small', {text: p.release || ''}))),
-      h('a', {href: '#/projects/new', 'data-route': 'projects/new'}, 'Create project')].filter(Boolean));  // replaceChildren would print null
+      h('a', {href: '#/projects', 'data-route': 'projects'}, icon(ICON.overview, 16), h('span', {class: 'grow', text: 'All projects'}), h('span', {class: 'mark', text: String(active.length)})),
+      active.length ? h('h2', {text: 'Projects'}) : null,
+      ...active.map(p => h('a', {href: at('overview', p.id), title: p.name}, h('span', {class: 'grow clip', text: p.name}), p.release ? h('span', {class: 'mark', text: p.release}) : null)),
+      h('h2', {text: 'Start'}),
+      h('a', {href: '#/projects/new', 'data-route': 'projects/new'}, icon(ICON.plus, 16), h('span', {class: 'grow', text: 'Create project'}))].filter(Boolean));  // replaceChildren would print null
   } else {
     const d = ctx.project.details, profile = ctx.session.profile.documents;
     const docs = Object.fromEntries(ctx.project.documents.map(x => [x.type, compact(x)]));
     const open = Object.values(docs).reduce((n, x) => n + x.blockers, 0);
     $('rail').replaceChildren(
-      h('a', {href: '#/projects', class: 'back'}, icon(BACK, 12), 'All projects'),
-      h('div', {class: 'rail-project'}, h('strong', {text: d.name || ctx.pid}), h('span', {text: d.release ? 'Release ' + d.release : 'No release set'})),
-      h('a', {href: at('overview'), 'data-route': 'overview'}, 'Overview'),
+      h('a', {href: '#/projects', class: 'back'}, icon(BACK, 14), 'All projects'),
+      h('div', {class: 'rail-project'}, h('strong', {text: d.name || ctx.pid}), h('span', {text: [d.product, d.release ? 'Release ' + d.release : 'No release set'].filter(Boolean).join(' · ')})),
+      navLink('overview', 'Overview', 'overview'),
       h('h2', {text: 'Documents'}),
       ...DOCS.filter(x => profile[x] && docs[x]).map(x => {
         const [text, cls, title] = docMark(docs[x]);
-        return h('a', {href: at('documents/' + x), 'data-route': 'documents/' + x, title: profile[x].title + ': ' + title}, SHORT[x], h('small', {class: cls, text}));
+        return h('a', {href: at('documents/' + x), 'data-route': 'documents/' + x, class: 'doc', title: profile[x].title + ': ' + title},
+          h('span', {class: 'doc-top'}, h('b', {text: SHORT[x]}), h('span', {class: 'mark ' + cls, text})), h('small', {text: profile[x].title}));
       }),
-      h('h2', {text: 'Across documents'}),
-      h('a', {href: at('traceability'), 'data-route': 'traceability'}, 'Traceability'),
-      h('a', {href: at('review'), 'data-route': 'review'}, 'Review', open ? h('small', {class: 's-warn', text: String(open), title: plural(open, 'review blocker')}) : null),
-      h('a', {href: at('settings'), 'data-route': 'settings', class: 'rail-end'}, 'Settings'));
+      h('h2', {text: 'Inputs'}),
+      navLink('sources', 'Sources', 'sources', ctx.project.provenance.uploads ? h('span', {class: 'mark', text: String(ctx.project.provenance.uploads)}) : null),
+      navLink('azure', 'Azure DevOps', 'azure', ctx.project.provenance.azure ? null : h('span', {class: 'mark', text: 'Not set'})),
+      navLink('github', 'GitHub', 'github', githubMark()),
+      h('h2', {text: 'Work'}),
+      navLink('traceability', 'Traceability', 'traceability'),
+      navLink('review', 'Review', 'review', open ? h('span', {class: 'mark needs', title: plural(open, 'review blocker'), text: String(open)}) : null),
+      h('h2', {text: 'Project'}),
+      navLink('settings', 'Settings', 'settings'));
   }
   markRail();
+}
+function githubMark() {
+  const rows = ctx.project.provenance.github || [];
+  if (!rows.some(r => r.mask)) return h('span', {class: 'mark', text: 'Not set'});
+  const soon = rows.map(r => daysLeft(r.expiry)).filter(d => d !== null && d <= 7).sort((a, b) => a - b)[0];
+  return soon === undefined ? null : h('span', {class: 'mark needs', title: expiryText(soon), text: soon < 0 ? 'Expired' : plural(soon, 'day')});
 }
 function markRail() {
   const r = route();
   const key = r.name === 'documents' || (r.name === 'projects' && r.sub) ? r.name + '/' + r.sub : r.name;
   for (const a of $('rail').querySelectorAll('a[data-route]')) { if (a.dataset.route === key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
 }
-function paintStatus() {
+// The top bar keeps two facts in view on every page: how sensitive the evidence is, and which AI drafts.
+function paintTop() {
   const p = route().pid ? ctx.project?.provenance : null;
-  if (!p) {
-    const active = ctx.projects.filter(x => !x.archived).length, archived = ctx.projects.length - active;
-    $('data-class').textContent = ''; $('data-class').className = 'class';
-    $('status').replaceChildren(...[h('span', {text: plural(active, 'project')}), archived ? h('span', {text: archived + ' archived'}) : null, h('span', {text: 'Projects are saved on this computer'})].filter(Boolean));
-    return;
-  }
-  $('data-class').textContent = p.artifacts ? (p.synthetic ? 'Synthetic evidence' : 'Confidential evidence · local only') : '';
-  $('data-class').className = 'class' + (p.artifacts && !p.synthetic ? ' confidential' : '');
-  $('status').replaceChildren(
-    h('span', {text: p.fetched_at ? 'Azure read ' + when(p.fetched_at) : 'Azure not read yet'}),
-    h('span', {text: plural(p.artifacts, 'artifact')}),
-    h('span', {text: p.azure ? p.azure.org_url.replace(/^https:\/\//, '') + ' · ' + p.azure.project + ' · read-only' : 'No Azure connection'}),
-    h('span', {text: plural(p.uploads, 'uploaded file')}),
-    h('span', {text: 'AI: ' + p.provider}));
+  $('data-class').textContent = p?.artifacts ? (p.synthetic ? 'Synthetic evidence' : 'Confidential evidence · local only') : '';
+  $('data-class').className = 'class' + (p?.artifacts && !p.synthetic ? ' confidential' : '');
+  const chip = $('ai-chip');
+  chip.hidden = !p;
+  if (!p) return;
+  const copilot = p.provider === 'copilot';
+  const name = copilot ? 'Copilot' + (p.ai_login ? ' · @' + p.ai_login : '') : AI_NAME[p.provider] || p.provider;
+  const main = copilot ? allowanceMain(copilotRow()?.checked.copilot?.allowance) : null;
+  chip.href = at('settings/ai');
+  chip.title = 'AI drafting: ' + name + (main ? '. ' + allowanceText(main) : '') + '. Change it in Settings.';
+  const low = main && !main.unlimited && main.left <= main.included * 0.1;
+  chip.replaceChildren(...[icon(ICON.spark, 14), h('span', {text: 'AI · '}), name,
+    main && !main.unlimited ? h('span', {class: 'chip-count' + (low ? ' low' : ''), text: main.left.toLocaleString() + ' left'}) : null].filter(Boolean));  // replaceChildren would print null
 }
 async function loadProjects() { ctx.projects = (await api('/api/projects')).projects; }
 const CHEVRON = 'M4 6l4 4 4-4';
@@ -403,6 +246,7 @@ function paintSwitch() {
     ...ctx.projects.filter(p => !p.archived || p.id === ctx.pid).map(p => h('a', {href: at(here, p.id), 'aria-current': p.id === ctx.pid ? 'true' : null},
       h('span', {class: 'clip', text: p.name + (p.archived ? ' (archived)' : '')}), h('small', {text: p.release ? 'Release ' + p.release : ''}))),
     h('a', {class: 'all', href: '#/projects'}, 'All projects'));
+  $('crumb-page').textContent = r.name === 'documents' ? (SHORT[r.sub] || 'Documents') : PAGE_TITLE[r.name] || 'Overview';
 }
 function choose(pid) {
   ctx.pid = pid;
@@ -418,16 +262,20 @@ async function render(focus = true) {
     history.replaceState(null, '', ctx.pid ? at(rest) : '#/projects');
     r = route();
   }
+  if (r.pid && r.name === 'settings' && (r.sub === 'azure' || !r.sub)) {  // Azure DevOps moved under Inputs
+    history.replaceState(null, '', at(r.sub ? 'azure' : 'settings/project', r.pid));
+    r = route();
+  }
   $('rail').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false');
   const main = $('main');
   markRail();
   main.replaceChildren(h('div', {class: 'page'}, h('div', {class: 'skeleton', role: 'status', 'aria-label': 'Loading'}, h('i'), h('i'), h('i'), h('i'), h('i'))));
-  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, traceability: tracePage, review: reviewPage, settings: settingsPage};
+  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, settings: settingsPage};
   try {
     if (r.pid) {
       if (!ctx.projects.some(p => p.id === r.pid)) await loadProjects();
       if (!ctx.projects.some(p => p.id === r.pid)) {
-        $('switch').hidden = true;  // never leave another project's navigation on screen
+        $('switch').hidden = true; $('ai-chip').hidden = true;  // never leave another project's navigation on screen
         $('rail').replaceChildren(h('a', {href: '#/projects'}, 'All projects'));
         throw new Error('This project is not on this computer. Open one from All projects.');
       }
@@ -438,7 +286,7 @@ async function render(focus = true) {
       await loadProjects();  // the dashboard always shows current document stages
     }
     if (token !== view) return;
-    paintSwitch(); paintRail(); paintStatus();
+    paintSwitch(); paintRail(); paintTop();
     const page = r.pid ? (PROJECT_PAGES.includes(r.name) && pages[r.name]) || overviewPage : projectsPage;
     const content = await page(r.sub, r.extra);
     if (token !== view) return;
@@ -467,40 +315,62 @@ async function overviewPage() {
   const subject = data.subject === 'system_req' ? 'system requirement' : 'software requirement';
   const meta = [d.product, d.version && 'Version ' + d.version, d.release && 'Release ' + d.release].filter(Boolean).join(' · ');
   const title = head(d.name || ctx.pid, meta || 'Project overview', total ? external(base() + '/evidence', 'Open trace graph') : null, link(at('review'), 'Review work', 'btn primary'));
-  if (!total) return [title, needsRelease(), empty('No evidence yet', 'Connect Azure DevOps in Settings, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('settings'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad'), 'Add document inputs'))];
+  if (!total) return [title, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad'), 'Add document inputs')), connectionsSection()];
   const res = data.results;
+  const work = data.review;
+  const gaps = data.gaps.reduce((n, g) => n + g.count, 0);
+  const t = data.traceability;
   const left = h('div', {},
     section('Coverage', 'of ' + plural(data.coverage[0].total, subject), bars(data.coverage.map(c => ({...c, href: at('traceability/') + (c.id === 'architecture' ? 'design' : c.id)})))),
     section('Latest results', d.release ? 'release ' + d.release : 'no release set', res && res.total
       ? h('div', {class: 'figures'}, [['passed', res.passed, ''], ['failed', res.failed, 's-gap'], ['blocked', res.blocked, 's-warn'], ['not run', res.not_run, '']].map(([label, n, tone]) => h('div', {}, h('b', {class: n ? tone : '', text: String(n)}), label)))
       : h('p', {class: 'muted', text: 'No test results recorded for this release.'})),
-    section('Documents', null, table(['Document', 'Version', 'Status', h('th', {scope: 'col', class: 'r', text: 'Blockers'})], ctx.project.documents.map(doc => h('tr', {},
-      h('td', {}, h('a', {href: at('documents/') + doc.type, text: doc.title})),
-      h('td', {class: 'num', text: doc.draft ? 'v' + doc.draft.version : '—'}),
-      h('td', {}, doc.future ? h('span', {class: 'muted', text: 'Inputs only'}) : stage(doc.stage), doc.approvals[0] ? h('span', {class: 'muted', text: ' · ' + doc.approvals[0].reference}) : null),
-      h('td', {class: 'r num', text: doc.draft ? String(doc.draft.readiness.blockers.length) : '—'}))))));
-  const work = data.review;
-  const gaps = data.gaps.reduce((n, g) => n + g.count, 0);
-  const t = data.traceability;
+    section('Gaps', plural(gaps, 'finding'), table(['Kind', h('th', {scope: 'col', class: 'r', text: 'Findings'})], data.gaps.map(g => h('tr', {},
+      h('td', {}, h('a', {href: at('traceability/gaps'), text: g.label})), h('td', {class: 'r num ' + (g.count ? 's-warn' : 's-ok'), text: String(g.count)}))))));
   const right = h('div', {},
     section('Review work', plural(work.suggestions + work.sections + work.rejections, 'item') + ' open', h('ul', {class: 'rows'},
       [['AI suggestions to decide', work.suggestions, at('review')], ['Sections to write', work.sections, at('review/queue')], ['Validator rejections to acknowledge', work.rejections, at('review/queue')], ['Sections redrafted after an evidence change', work.stale, at('review/changes')]]
-        .map(([label, n, href]) => h('li', {}, h('a', {href, text: label}), h('span', {class: 'num ' + (n ? 's-warn' : 'muted'), text: String(n)}))))),
+        .map(([label, n, href], i) => h('li', {}, h('a', {href, text: label}), n && i < 3 ? h('span', {class: 'badge needs', text: String(n)}) : h('span', {class: 'num muted', text: String(n)}))))),
     section('Completeness', null, h('ul', {class: 'rows'},
       h('li', {}, h('span', {text: 'Documentation'}), h('span', {class: 'num', title: 'Drafted sections clear of review blockers', text: data.documentation.sections ? pct(data.documentation.percent) + ' · ' + data.documentation.complete_sections + '/' + data.documentation.sections + ' sections' : 'no drafts'})),
       h('li', {}, h('span', {text: 'Traceability'}), h('span', {class: 'num', text: t.percent === null ? 'not assessable' : pct(t.percent) + ' · ' + t.complete + '/' + t.total + ' ' + (t.levels.length === 2 ? 'allocated and verified' : t.levels[0] === 'verification' ? 'verified' : 'allocated')})))),
-    section('Gaps', plural(gaps, 'finding'), table(['Kind', h('th', {scope: 'col', class: 'r', text: 'Findings'})], data.gaps.map(g => h('tr', {},
-      h('td', {}, h('a', {href: at('traceability/gaps'), text: g.label})), h('td', {class: 'r num ' + (g.count ? 's-warn' : 's-ok'), text: String(g.count)}))))),
+    connectionsSection(),
     section('Provenance', null, h('dl', {class: 'kv'}, provenanceRows())));
-  return [title, needsRelease(), h('div', {class: 'cols'}, left, right)];
+  return [title, needsRelease(), documentCards(), h('div', {class: 'cols'}, left, right)];
+}
+const STAGE_TONE = {no_inputs: '', inputs_ready: 'primary', draft: 'warn', in_review: 'warn', ready: 'primary', approved: 'ok'};
+function documentCards() {
+  const profile = ctx.session.profile.documents;
+  return h('div', {class: 'doc-grid'}, ctx.project.documents.filter(doc => profile[doc.type]).map(doc => {
+    const c = compact(doc);
+    const [, , title, label] = docMark(c);
+    return h('a', {class: 'doc-card', href: at('documents/' + doc.type), title: doc.title + ': ' + title},
+      h('span', {class: 'code'}, SHORT[doc.type], h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
+      h('span', {class: 'title', text: doc.title}),
+      h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not drafted'}),
+        c.blockers ? h('span', {class: 's-needs', text: plural(c.blockers, 'blocker')}) : c.approval ? h('span', {class: 'mono', text: c.approval}) : null));
+  }));
+}
+function connectionsSection() {
+  const p = ctx.project.provenance;
+  const row = (name, detail, state) => h('li', {}, h('span', {}, h('strong', {text: name}), h('div', {class: 'help', text: detail})), state);
+  return section('Connections', 'read-only', h('ul', {class: 'rows'},
+    row('Azure DevOps', p.azure ? p.azure.org_url.replace(/^https:\/\//, '') + ' · ' + p.azure.project + (p.fetched_at ? ' · read ' + when(p.fetched_at) : ' · not read yet') : 'Requirements, tests and results',
+      p.azure ? h('a', {class: 'badge ok', href: at('azure'), text: 'Connected'}) : link(at('azure'), 'Connect')),
+    githubConnection(row),
+    row('Uploaded files', plural(p.uploads, 'file') + ' across documents', link(at('sources'), 'View', 'btn quiet'))));
+}
+function githubConnection(row) {
+  const cp = copilotRow(), main = allowanceMain(cp?.checked.copilot?.allowance), days = daysLeft(cp?.expiry);
+  if (!cp?.mask) return row('GitHub', 'Copilot token for AI drafting, repository token for code', link(at('github'), 'Add token'));
+  const detail = [cp.checked.login ? '@' + cp.checked.login : null, 'token ' + cp.mask, main ? allowanceText(main) : 'credits appear after Check Copilot'].filter(Boolean).join(' · ');
+  return row('GitHub · Copilot token', detail, days !== null && days <= 7 ? h('a', {class: 'badge needs', href: at('github'), text: expiryText(days)}) : h('a', {class: 'badge ok', href: at('github'), text: 'Saved'}));
 }
 function provenanceRows() {
   const p = ctx.project.provenance;
-  return [h('dt', {text: 'Azure DevOps'}), h('dd', {text: p.azure ? p.azure.org_url + ' · ' + p.azure.project : 'Not connected'}),
-    h('dt', {text: 'Last read'}), h('dd', {text: when(p.fetched_at)}),
-    h('dt', {text: 'Uploaded files'}), h('dd', {text: String(p.uploads)}),
+  return [h('dt', {text: 'Last Azure read'}), h('dd', {text: when(p.fetched_at)}),
     h('dt', {text: 'Evidence'}), h('dd', {text: plural(p.artifacts, 'artifact') + ' · ' + (p.synthetic ? 'synthetic' : 'confidential, local only')}),
-    h('dt', {text: 'AI drafting'}), h('dd', {text: p.provider})];
+    h('dt', {text: 'AI drafting'}), h('dd', {text: AI_NAME[p.provider] || p.provider})];
 }
 
 /* projects */
@@ -511,38 +381,48 @@ const PROJECT_FIELDS = [
   ['business_unit', 'Business unit', 'text'], ['description', 'Description', 'textarea']
 ];
 async function projectsPage(sub) {
-  if (sub === 'new') return [head('Create project', 'A project is one product release. It starts empty: connect Azure DevOps or add document files next.'), projectForm(null)];
+  if (sub === 'new') return [head('Create project', 'A project is one product release. It starts empty: connect Azure DevOps or add document files next.'), h('section', {class: 'section'}, projectForm(null))];
   const active = ctx.projects.filter(p => !p.archived), archived = ctx.projects.filter(p => p.archived);
-  const docs = DOCS.filter(d => ctx.session.profile.documents[d]);
-  const cell = (p, d) => {
+  const profile = ctx.session.profile.documents;
+  const docs = DOCS.filter(d => profile[d]);
+  const chip = (p, d) => {
     const doc = p.documents.find(x => x.type === d);
-    if (!doc) return h('td', {class: 'muted', text: '—'});
+    if (!doc) return null;
     const [, , title, label] = docMark(doc);
-    return h('td', {}, h('a', {class: 'doc-cell', href: at('documents/' + d, p.id), title: ctx.session.profile.documents[d].title + ': ' + title},
-      h('span', {class: 'sr-only', text: SHORT[d] + ', ' + p.name + ': '}),
-      h('span', {class: 'num', text: doc.version ? 'v' + doc.version + (doc.blockers ? ' · ' + doc.blockers : '') : '—'}),
-      h('span', {class: (STAGE[doc.stage] || [])[1] || '', text: label})));
+    return h('a', {class: 'doc-chip', href: at('documents/' + d, p.id), title: profile[d].title + ': ' + title},
+      h('span', {class: 'sr-only', text: p.name + ', '}), h('b', {text: SHORT[d]}),
+      h('span', {class: doc.stage === 'approved' ? 's-ok' : '', text: doc.version ? 'v' + doc.version + (doc.stage === 'approved' ? ' approved' : '') : label}),
+      doc.blockers ? h('span', {class: 'count', text: String(doc.blockers), title: plural(doc.blockers, 'review blocker')}) : null);
   };
-  const rows = list => list.map(p => {
+  const card = p => {
     const open = p.documents.reduce((n, d) => n + d.blockers, 0);
     const archive = p.release ? btn(p.archived ? 'Restore' : 'Archive', event => act(event.currentTarget, async () => {
       await api('/api/projects/' + encodeURIComponent(p.id) + '/archive', send('POST', {archived: !p.archived}));
       render(false);
     }), 'quiet') : null;
     archive?.append(h('span', {class: 'sr-only', text: ' ' + p.name}));
-    return h('tr', {},
-      h('td', {}, h('a', {class: 'project-link', href: at('overview', p.id), text: p.name}), h('div', {class: 'muted', text: [p.product, p.release ? 'Release ' + p.release : 'No release set'].filter(Boolean).join(' · ')})),
-      docs.map(d => cell(p, d)),
-      h('td', {class: 'r num'}, open ? h('a', {class: 's-warn', href: at('review', p.id), text: String(open)}) : h('span', {class: 'muted', text: '0'})),
-      h('td', {class: 'muted', text: p.fetched_at ? 'Azure read ' + when(p.fetched_at) : p.uploads ? plural(p.uploads, 'uploaded file') : 'No evidence yet'}),
-      h('td', {}, h('div', {class: 'actions'}, h('a', {class: 'btn quiet', href: at('overview', p.id)}, 'Open', h('span', {class: 'sr-only', text: ' ' + p.name})), archive)));
-  });
-  // Built per table: one header node cannot sit in two tables.
-  const columns = () => ['Project', ...docs.map(d => h('th', {scope: 'col', title: ctx.session.profile.documents[d].title, text: SHORT[d]})), h('th', {scope: 'col', class: 'r', text: 'Blockers'}), 'Evidence', ''];
-  return [head('Projects', 'Each project is one product release with its own evidence and its own DHF documents. Open a project, or select a document to go straight to it.', link('#/projects/new', 'Create project', 'btn primary')),
-    active.length ? [table(columns(), rows(active)), h('p', {class: 'help', style: 'margin-top:8px', text: 'A document cell shows its draft version, then its review blockers after the dot, then its status. Select a cell to open that document.'})]
+    const about = [p.product, p.description].filter(Boolean).join(' · ');
+    return h('article', {class: 'card', 'aria-label': p.name},
+      h('div', {class: 'card-title'}, h('a', {href: at('overview', p.id), text: p.name}), h('span', {class: 'badge ' + (p.release ? 'primary' : ''), text: p.release ? 'Release ' + p.release : 'No release set'})),
+      about ? h('p', {class: 'desc', title: about, text: about}) : null,
+      h('div', {class: 'chips'}, docs.map(d => chip(p, d))),
+      h('div', {class: 'card-foot'}, h('span', {text: p.fetched_at ? 'Azure read ' + when(p.fetched_at) : p.uploads ? plural(p.uploads, 'uploaded file') : 'No evidence yet'}),
+        h('div', {class: 'actions'}, open ? h('a', {class: 'badge needs', href: at('review', p.id), text: plural(open, 'blocker')}) : null, archive,
+          h('a', {class: 'btn', href: at('overview', p.id)}, 'Open', h('span', {class: 'sr-only', text: ' ' + p.name})))));
+  };
+  const search = h('input', {type: 'search', placeholder: 'Search by name, product or release', 'aria-label': 'Search projects'});
+  const grid = h('div', {class: 'grid'});
+  const draw = () => {
+    const term = search.value.trim().toLowerCase();
+    const shown = active.filter(p => !term || [p.name, p.product, p.release, p.description].filter(Boolean).join(' ').toLowerCase().includes(term));
+    grid.replaceChildren(...(shown.length ? shown.map(card) : [h('p', {class: 'muted', text: 'No project matches “' + search.value.trim() + '”.'})]));
+  };
+  search.addEventListener('input', draw);
+  draw();
+  return [head('Projects', 'Each project is one product release with its own evidence and DHF documents. Open one, or go straight to a document.', link('#/projects/new', 'Create project', 'btn primary')),
+    active.length ? [active.length > 3 ? h('div', {class: 'toolbar'}, search) : null, grid]
       : empty('No projects yet', 'Create a project for the product release you are documenting, then connect Azure DevOps or upload its documents.', link('#/projects/new', 'Create project', 'btn primary')),
-    archived.length ? h('details', {style: 'margin-top:20px'}, h('summary', {text: 'Archived projects (' + archived.length + ')'}), table(columns(), rows(archived))) : null];
+    archived.length ? h('details', {}, h('summary', {text: 'Archived projects (' + archived.length + ')'}), h('div', {class: 'grid'}, archived.map(card))) : null];
 }
 function projectForm(details) {
   const status = h('p', {class: 'note'});
@@ -575,20 +455,156 @@ function projectForm(details) {
 }
 
 /* documents */
-async function documentPage(doc) {
+const STEPS = [['inputs', 'Inputs'], ['evidence', 'Evidence'], ['draft', 'Draft'], ['review', 'Review'], ['approve', 'Approve']];
+const STAGE_STEP = {no_inputs: 0, inputs_ready: 2, draft: 3, in_review: 3, ready: 4, approved: 4};
+async function documentPage(doc, step) {
   if (!DOCS.includes(doc)) doc = 'sad';
   const profile = ctx.session.profile.documents[doc];
   const row = ctx.project.documents.find(d => d.type === doc);
-  const [state, drafting] = await Promise.all([api(docRoute(doc) + '/inputs'), api(docRoute(doc) + '/draft')]);
-  const changes = drafting.draft ? await api(docRoute(doc) + '/changes').catch(() => null) : null;
   const future = !!profile.future;
+  const steps = future ? STEPS.slice(0, 2) : STEPS;
+  const reached = Math.min(STAGE_STEP[row?.stage] ?? 0, steps.length - 1);
+  let index = steps.findIndex(([key]) => key === step);
+  if (index < 0) {  // no step in the address: open where the work is, and stay there when the page refreshes
+    index = reached;
+    history.replaceState(null, '', at('documents/' + doc + '/' + steps[index][0]));
+  }
+  const key = steps[index][0];
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const [state, drafting] = await Promise.all([api(docRoute(doc) + '/inputs'), api(docRoute(doc) + '/draft')]);
+  const draft = drafting.draft, approved = row?.stage === 'approved';
   const hasInputs = state.snapshot || state.uploads.length;
-  return [head(profile.title + ' (' + SHORT[doc] + ')', future ? 'Collect this document\'s inputs now. Drafting it from the browser is not available yet.' : 'Inputs, a cited draft, review and approval for this document.',
-      hasInputs ? external(docRoute(doc) + '/evidence', 'Open evidence') : null),
-    needsRelease(), steps(row?.stage || 'no_inputs', row?.draft, future),
-    h('div', {class: 'cols', style: 'margin-top:16px'},
-      h('div', {}, sourceSection(doc, state), uploadSection(doc, state)),
-      h('div', {}, future ? null : draftSection(doc, drafting, changes), evidenceSection(state)))];
+  const done = i => (i < reached && (i > 1 || hasInputs)) || (approved && i === 4);  // inputs removed after drafting: no tick
+  const sub = {
+    inputs: [state.snapshot ? 'Azure DevOps' : null, state.uploads.length ? plural(state.uploads.length, 'file') : null].filter(Boolean).join(' + ') || 'None yet',
+    evidence: state.snapshot ? plural(state.snapshot.items.length, 'work item') : state.uploads.length ? plural(state.uploads.length, 'input file') : 'Nothing yet',
+    draft: draft ? 'v' + draft.version + ' · ' + plural(draft.sections.length, 'section') : 'Not drafted',
+    review: draft ? draft.readiness.ready ? 'Ready to approve' : plural(draft.readiness.blockers.length, 'blocker') : 'After the draft',
+    approve: approved ? (draft ? 'v' + draft.version + ' approved' : 'Approved') : 'eQMS reference'};
+  const stepper = h('nav', {class: 'stepper', 'aria-label': 'Document steps', style: 'grid-template-columns:repeat(' + steps.length + ',minmax(0,1fr))'}, steps.map(([k, label], i) =>
+    h('a', {href: at('documents/' + doc + '/' + k), class: done(i) ? 'done' : null, 'aria-current': i === index ? 'step' : null},
+      h('span', {class: 'n', 'aria-hidden': 'true'}, done(i) ? icon(CHECK, 14) : String(i + 1)),
+      h('span', {class: 'grow'}, h('b', {}, label, done(i) ? h('span', {class: 'sr-only', text: ' (done)'}) : null),
+        h('small', {class: k === 'review' && draft && !draft.readiness.ready ? 'needs-text' : null, text: sub[k]})))));
+  const connection = state.source !== 'none' && state.connections.find(c => c.document_type === (state.source === 'override' ? doc : null));
+  let body;
+  if (key === 'inputs') body = h('div', {class: 'cols'}, h('div', {}, sourceSection(doc, state)), h('div', {}, uploadSection(doc, state)));
+  else if (key === 'evidence') {
+    body = h('div', {class: 'cols'}, h('div', {}, evidenceSection(state)),
+      h('div', {}, connection ? section('Azure DevOps', 'read-only', connectionSummary(doc, connection, !state.snapshot)) : null,
+        section('All evidence', null, h('p', {class: 'muted', text: 'Every requirement, test and file this document can cite, with its source and revision.'}),
+          hasInputs ? external(docRoute(doc) + '/evidence', 'Open evidence') : h('p', {}, link(at('documents/' + doc + '/inputs'), 'Add inputs first', 'btn quiet')))));
+  } else if (key === 'draft') {
+    const [changes, redline] = draft ? await Promise.all([api(docRoute(doc) + '/changes').catch(() => null), api(docRoute(doc) + '/redline').catch(() => null)]) : [null, null];
+    body = [h('div', {class: 'cols'}, h('div', {}, draftSection(doc, drafting, changes)), h('div', {}, evidenceSection(state))), redline ? redlineSection(doc, redline) : null];
+  } else if (key === 'review') {
+    const [data, redline] = await Promise.all([api(base() + '/review'), draft ? api(docRoute(doc) + '/redline').catch(() => null) : null]);
+    const mine = {...data, queue: data.queue.filter(q => q.document === doc), suggestions: data.suggestions.filter(x => x.document === doc),
+      sections: data.sections.filter(x => x.document === doc), rejections: data.rejections.filter(x => x.document === doc)};
+    body = !mine.queue.length ? empty('Nothing to review yet', 'Generate a draft first. Its AI suggestions and review tasks appear here.', link(at('documents/' + doc + '/draft'), 'Go to Draft', 'btn primary'))
+      : [mine.suggestions.length ? section('AI suggestions', 'decide each one', suggestionsView(mine)) : null, queueView(mine), redline ? redlineSection(doc, redline) : null];
+  } else {
+    const data = await api(base() + '/review');
+    const mine = data.queue.filter(q => q.document === doc);
+    body = mine.length ? approvalView({...data, queue: mine}, true) : empty('Nothing to approve yet', 'Draft the document and clear its review blockers first.', link(at('documents/' + doc + '/draft'), 'Go to Draft', 'btn primary'));
+  }
+  const prev = steps[index - 1], next = steps[index + 1];
+  const nav = h('div', {class: 'step-nav'},
+    prev ? link(at('documents/' + doc + '/' + prev[0]), 'Back: ' + prev[1], 'btn quiet') : h('span'),
+    next ? link(at('documents/' + doc + '/' + next[0]), 'Next: ' + next[1], index < reached ? 'btn primary' : 'btn') : null);
+  const [, tone, , label] = row ? docMark(compact(row)) : ['', '', '', ''];
+  const title = h('div', {class: 'head'},
+    h('div', {}, h('div', {class: 'title-row'}, h('h1', {text: profile.title + ' (' + SHORT[doc] + ')'}), label ? h('span', {class: 'badge ' + tone, text: label}) : null),
+      h('p', {text: future ? 'Collect this document\'s inputs now. Drafting it from the browser is not available yet.' : draft ? 'Draft v' + draft.version + ' · generated ' + when(draft.generated_at) + ' with ' + (AI_NAME[draft.model.provider] || draft.model.provider) : 'Inputs, a cited draft, review and approval for this document.'})),
+    draft ? h('div', {class: 'actions'}, download(docRoute(doc) + '/files/' + doc + '.docx', 'Word'), download(docRoute(doc) + '/files/' + doc + '.md', 'Markdown', 'btn quiet')) : null);
+  return [title, needsRelease(), stepper, shown, h('div', {class: 'step-body'}, body), nav];
+}
+const MD_LINK = /\[([^\]]+)\]\(([^)]+)\)/g, AI_MARK = /^\*\*\[(Inferred|Suggested)[^\]]*\]\*\*\s*/;
+function cite(label) {
+  const [id, rev] = label.split('@');
+  const short = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
+  return h('span', {class: 'cite', title: label}, short, rev ? h('span', {text: '@' + rev}) : null);
+}
+function richText(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(MD_LINK)) {
+    out.push(text.slice(last, m.index).replaceAll('**', ''), cite(m[1]));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last).replaceAll('**', ''));
+  return out;
+}
+function redlineTable(item) {
+  return h('table', {class: 'rl-table'}, item.rows.map((row, r) => h('tr', {}, row.map((cell, c) => {
+    const old = item.previous_rows?.[r]?.[c];
+    const edited = item.previous_rows && old !== cell;
+    return h(r === 0 ? 'th' : 'td', {}, edited ? [old ? h('del', {}, richText(old)) : null, ' ', h('ins', {}, richText(cell))] : richText(cell));
+  }))));
+}
+// Words two versions of a paragraph share stay plain; only the changed words are marked.
+function wordDiff(a, b) {
+  const x = a.split(/(\s+)/), y = b.split(/(\s+)/), n = x.length, m = y.length;
+  if (n * m > 40000) return null;  // shortcut: very long paragraphs keep whole-paragraph rows
+  const L = Array.from({length: n + 1}, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  const push = (tag, t) => { const last = out[out.length - 1]; if (last && last[0] === tag) last[1] += t; else out.push([tag, t]); };
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (x[i] === y[j]) { push('', x[i]); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) push('del', x[i++]); else push('ins', y[j++]);
+  }
+  while (i < n) push('del', x[i++]);
+  while (j < m) push('ins', y[j++]);
+  return out;
+}
+function pairEdits(items) {
+  const out = [];
+  for (let k = 0; k < items.length; k++) {
+    const a = items[k], b = items[k + 1];
+    const words = a.change === 'delete' && b?.change === 'insert' && a.type === b.type && a.text && b.text ? wordDiff(a.text.replace(AI_MARK, ''), b.text.replace(AI_MARK, '')) : null;
+    if (words) { out.push({...b, change: 'edit', words}); k++; } else out.push(a);
+  }
+  return out;
+}
+function redlineRow(item) {
+  if (item.change === 'skip') {
+    const more = h('button', {class: 'rl-skip', type: 'button', text: 'Show ' + plural(item.skipped, 'unchanged paragraph')});
+    more.addEventListener('click', () => more.replaceWith(...item.hidden.map(redlineRow)));
+    return more;
+  }
+  const kind = item.change === 'insert' ? 'ins' : item.change === 'delete' ? 'del' : item.previous_rows || item.words ? 'edit' : '';
+  const text = item.text || '';
+  const ai = text.match(AI_MARK);
+  const body = item.words ? h('span', {}, item.words.map(([tag, t]) => tag ? h(tag, {}, richText(t)) : richText(t)))
+    : item.type === 'table' ? redlineTable(item) : item.type === 'diagram' ? h('details', {}, h('summary', {class: 'muted', text: 'Diagram source · ' + plural(text.split('\n').length, 'line')}), h('pre', {class: 'rl-pre', text}))
+    : h(kind === 'ins' ? 'ins' : kind === 'del' ? 'del' : 'span', {}, richText(ai ? text.slice(ai[0].length) : text));
+  const cited = [...new Set([...text.matchAll(MD_LINK)].map(m => m[1]))];
+  return h('div', {class: ['rl-row', kind, item.type === 'heading' ? 'h' : ''].join(' ').trim()},
+    h('div', {class: 'rl-gutter', text: {ins: 'Added', del: 'Removed', edit: 'Edited'}[kind] || ''}),
+    h('div', {class: 'rl-text'}, body),
+    h('div', {class: 'rl-side'},
+      ai ? h('span', {class: 'badge ai', text: ai[1] === 'Inferred' ? 'AI-inferred' : 'Suggested · review required'}) : null,
+      cited.length ? [h('b', {text: 'Sources'}), h('div', {}, cited.map(cite))] : null));
+}
+function redlineSection(doc, data) {
+  const c = data.counts, v = data.version;
+  const word = download(docRoute(doc) + '/files/' + doc + '.docx', 'Download Word');
+  const rows = h('div', {class: 'redline'}, pairEdits(data.items).map(redlineRow));
+  if (!data.has_base) {
+    return section('Draft v' + v, 'first version', h('p', {class: 'muted', text: 'Nothing to compare yet: this is the first draft. After the next update, this shows what changed, the way Word tracks it.'}),
+      h('details', {class: 'rl-read'}, h('summary', {text: 'Read draft v' + v + ' here'}), rows));
+  }
+  const changed = c.inserted + c.deleted + c.tables_edited;
+  const legend = h('span', {class: 'legend'},
+    h('span', {class: 'key ins', text: 'Added'}), plural(c.inserted, 'paragraph'),
+    h('span', {class: 'key del', text: 'Removed'}), plural(c.deleted, 'paragraph'),
+    c.tables_edited ? [h('span', {class: 'key edit', text: 'Edited'}), plural(c.tables_edited, 'table')] : null,
+    h('span', {text: '· Word shows the same changes as tracked changes.'}));
+  return section('What changed in v' + v, 'against v' + (v - 1),
+    h('div', {class: 'rl-toolbar'}, legend, word),
+    changed ? rows : h('p', {class: 'muted', text: 'No paragraph changed. Word has nothing to track.'}));
 }
 function steps(stageName, draft, future) {
   const at = {no_inputs: 0, inputs_ready: 1, draft: 2, in_review: 2, ready: 3, approved: 4}[stageName] ?? 0;
@@ -613,7 +629,7 @@ function sourceSection(doc, state) {
   let body;
   if (state.source === 'none') body = h('p', {class: 'muted', text: 'Azure DevOps is not read for this document.'});
   else if (state.source === 'override') body = connectionForm(doc, connection, () => render(false));
-  else body = connection ? connectionSummary(doc, connection, !state.snapshot) : h('p', {class: 'note warn'}, 'No project connection yet. ', h('a', {href: at('settings'), text: 'Set up Azure DevOps'}), '.');
+  else body = connection ? connectionSummary(doc, connection, !state.snapshot) : h('p', {class: 'note warn'}, 'No project connection yet. ', h('a', {href: at('azure'), text: 'Set up Azure DevOps'}), '.');
   return section('Requirements source', 'read-only', h('div', {class: 'field'}, h('label', {for: 'source-mode', text: 'Source'}), select), h('div', {style: 'margin-top:12px'}, body), status);
 }
 function connectionSummary(doc, c, first) {
@@ -630,7 +646,7 @@ function connectionSummary(doc, c, first) {
     h('dt', {text: SELECTORS[c.query_type][0]}), h('dd', {class: 'mono', text: c.query_value}),
     doc === 'sstr' && (c.test_plan_ids.length || c.test_run_ids.length) ? [h('dt', {text: 'Test plans · runs'}), h('dd', {class: 'mono', text: (c.test_plan_ids.join(', ') || '—') + ' · ' + (c.test_run_ids.join(', ') || '—')})] : null,
     h('dt', {text: 'PAT'}), h('dd', {text: c.pat_mask ? c.pat_mask + (c.pat_expiry ? ' · expires ' + when(c.pat_expiry) : '') : 'Not saved'})),
-    h('div', {class: 'actions', style: 'margin-top:10px'}, fetchButton, link(at('settings'), 'Edit connection', 'btn quiet')), status);
+    h('div', {class: 'actions', style: 'margin-top:10px'}, fetchButton, link(at('azure'), 'Edit connection', 'btn quiet')), status);
 }
 function connectionForm(doc, c, saved) {
   const status = h('p', {class: 'note'});
@@ -998,7 +1014,7 @@ function changesView(data) {
       h('td', {class: 'num'}, q.redline ? q.tracked_changes.insertions + ' insertions · ' + q.tracked_changes.deletions + ' deletions' : h('span', {class: 'muted', text: 'none: first draft, or the approved text'})),
       h('td', {}, download(docRoute(q.document) + '/files/' + q.document + '.docx', 'Word', 'btn quiet')))))];
 }
-function approvalView(data) {
+function approvalView(data, inDocument = false) {
   return data.queue.map(q => {
     const status = h('p', {class: 'note'});
     const refId = 'ref-' + q.document, noteId = 'comment-' + q.document;
@@ -1014,7 +1030,7 @@ function approvalView(data) {
     }, 'primary');
     const count = Object.values(q.blockers).reduce((n, v) => n + v, 0);
     return section(q.document_title + ' (' + SHORT[q.document] + ')', 'v' + q.version + ' · ' + (STAGE[q.stage] || [q.stage])[0],
-      steps(q.stage, {version: q.version, readiness: {ready: q.ready, blockers: Array(count)}}, false),
+      inDocument ? null : steps(q.stage, {version: q.version, readiness: {ready: q.ready, blockers: Array(count)}}, false),
       q.stage === 'ready' ? h('div', {class: 'form', style: 'margin-top:12px'}, h('p', {class: 'muted', text: 'Approval and signatures happen in the eQMS. Record its reference here; this version becomes the baseline that later updates redline against.'}),
         h('div', {class: 'fields'}, h('div', {class: 'field'}, h('label', {for: refId, text: 'eQMS reference (required)'}), reference), h('div', {class: 'field wide'}, h('label', {for: noteId, text: 'Comment'}), comment)),
         h('div', {class: 'actions'}, record), status)
@@ -1024,11 +1040,146 @@ function approvalView(data) {
   });
 }
 
+/* sources */
+async function sourcesPage() {
+  const profile = ctx.session.profile;
+  const docs = DOCS.filter(d => profile.documents[d]);
+  const states = await Promise.all(docs.map(d => api(docRoute(d) + '/inputs')));
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const status = h('p', {class: 'note'});
+  const title = head('Sources', 'Every file this project reads, by document. Files are read on this computer, and secrets found in them are redacted before anything is stored.');
+  if (!states.some(x => x.uploads.length)) return [title, empty('No files yet', 'Add requirements, designs, test results or code on a document\'s Inputs step.', link(at('documents/sad/inputs'), 'Add inputs', 'btn primary'))];
+  const rows = docs.flatMap((d, i) => states[i].uploads.length ? [
+    h('tr', {class: 'group'}, h('th', {colspan: '5', scope: 'colgroup'}, h('a', {href: at('documents/' + d + '/inputs'), text: profile.documents[d].title + ' (' + SHORT[d] + ')'}))),
+    ...states[i].uploads.map(file => h('tr', {},
+      h('td', {class: 'file-name', text: file.filename}),
+      h('td', {text: profile.inputs[file.role]?.label || file.role}),
+      h('td', {}, file.redactions ? h('span', {class: 's-warn', text: plural(file.redactions, 'secret') + ' redacted'}) : h('span', {class: 'muted', text: 'None found'})),
+      h('td', {class: 'num', text: when(file.uploaded_at)}),
+      h('td', {}, btn('Remove', event => act(event.currentTarget, async () => {
+        await api(docRoute(d) + '/uploads/' + file.id, {method: 'DELETE'});
+        flash = {text: 'Removed ' + file.filename + '.', tone: 'ok'};
+        render(false);
+      }, error => say(status, error.message, 'error')), 'quiet danger'))))] : []);
+  return [title, shown, status, h('section', {class: 'section'}, h('div', {class: 'table-wrap'}, h('table', {class: 'files'},
+    h('thead', {}, h('tr', {}, ['File', 'Input', 'Secrets', 'Uploaded', ''].map(t => h('th', {scope: 'col', text: t})))), h('tbody', {}, rows))))];
+}
+
+/* github */
+const SLOT = {
+  copilot: {title: 'Copilot token', meta: 'AI drafting', placeholder: 'github_pat_…',
+    help: 'A fine-grained token owned by your personal account, with the account permission Copilot Requests. Classic tokens (ghp_) do not work with Copilot.'},
+  repositories: {title: 'Repository token', meta: 'code knowledge base', placeholder: 'github_pat_… or ghp_…',
+    help: 'Read-only access to the repositories this project uses: Contents and Metadata (fine-grained), or the repo scope (classic).'}};
+const TOKEN_TYPE = {fine_grained: 'Fine-grained', classic: 'Classic', oauth: 'OAuth', app_user: 'GitHub App', unknown: 'Unknown type'};
+const ACTIVITY = {saved: 'saved', tested: 'tested', checked_copilot: 'checked with Copilot', removed: 'removed'};
+let replacing = null;
+async function githubPage() {
+  const data = await api(base() + '/settings');
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const rows = Object.fromEntries(data.github.map(r => [r.slot, r]));
+  return [head('GitHub', 'Two tokens with two jobs. GitHub is only ever read: nothing is written to your repositories.'), shown,
+    data.encryption_configured ? null : note('Saving a token needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
+    h('div', {class: 'cols even'}, h('div', {}, tokenCard('copilot', rows)), h('div', {}, tokenCard('repositories', rows))),
+    section('Token activity', 'never the token itself', data.github_audit.length ? h('ul', {class: 'rows'}, data.github_audit.map(e => h('li', {},
+      h('span', {text: SLOT[e.slot].title + ' ' + (ACTIVITY[e.action] || e.action) + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)}))))
+      : h('p', {class: 'muted', text: 'No activity yet.'}))];
+}
+function checkRow(state, title, ...detail) {
+  const word = {ok: 'passed', no: 'failed', na: 'not checked yet'}[state];
+  return h('li', {}, h('span', {class: 'ic ' + state, 'aria-hidden': 'true'}, icon(state === 'ok' ? CHECK : state === 'no' ? ICON.x : ICON.dash, 12)),
+    h('span', {}, h('b', {}, title, h('span', {class: 'sr-only', text: ': ' + word})), h('small', {}, detail)));
+}
+function tokenCard(slot, rows) {
+  const info = SLOT[slot], row = rows[slot];
+  const status = h('p', {class: 'note'});
+  const fail = error => {
+    say(status, error.message, 'error');
+    if (web(error.url)) status.append(' ', h('a', {href: error.url, target: '_blank', rel: 'noopener', text: 'Authorize in GitHub'}));
+  };
+  if (!row || replacing === slot) return section(info.title, info.meta, tokenForm(slot, rows, status), status);
+  const c = row.checked || {}, cp = c.copilot, days = daysLeft(row.expiry);
+  const run = (path, text) => event => act(event.currentTarget, async () => {
+    await api(base() + '/github/' + slot + path, send('POST'));
+    flash = {text, tone: 'ok'};
+    render(false);
+  }, fail);
+  const copy = cp ? h('button', {class: 'btn quiet icon', type: 'button', 'aria-label': 'Copy the full fingerprint', title: 'Copy the full fingerprint'}, icon(ICON.copy, 14)) : null;
+  copy?.addEventListener('click', () => navigator.clipboard?.writeText(cp.fingerprint).then(() => say(status, 'Fingerprint copied.', 'ok'), () => say(status, cp.fingerprint)));
+  const checks = [
+    c.ok ? checkRow('ok', 'Token works', 'Signed in to GitHub as @' + c.login + ' · ' + when(c.at)) : checkRow('na', 'Token works', 'Select Test to check it.'),
+    checkRow('na', 'SSO', 'Checked when a repository is first read.')];  // GET /user cannot show SSO
+  if (slot === 'copilot') checks.push(
+    cp ? checkRow('ok', 'GitHub Copilot', 'Copilot accepted this token · ' + when(cp.at)) : checkRow('na', 'GitHub Copilot', 'Select Check Copilot.'),
+    !cp ? checkRow('na', 'Cleared for company data', 'Checked with Check Copilot.')
+      : checkRow(cp.cleared ? 'ok' : 'no', 'Cleared for company data', cp.cleared ? 'This account may receive company evidence. Fingerprint ' : 'Not the cleared account: only synthetic evidence is sent to it. Fingerprint ',
+        h('span', {class: 'mono', text: cp.fingerprint.slice(0, 4) + '…' + cp.fingerprint.slice(-4)}), copy));
+  const allowance = slot !== 'copilot' ? null : !cp ? h('p', {class: 'muted', text: 'Select Check Copilot to see this month\'s Copilot requests.'})
+    : !cp.allowance ? h('p', {class: 'muted', text: 'GitHub did not report an allowance. Select Check Copilot to try again.'})
+    : h('div', {class: 'quota'}, h('h3', {text: 'Copilot requests this month'}), h('p', {class: 'help', text: 'GitHub\'s own count for this account, read ' + when(cp.at) + '.'}),
+      table(['Kind', 'Used', 'Included', 'Left', 'Resets'], Object.entries(cp.allowance).filter(([, q]) => q.included !== 0 || q.used || q.unlimited).map(([k, q]) => h('tr', {},
+        h('td', {text: QUOTA[k] || k.replaceAll('_', ' ')}), h('td', {class: 'num', text: q.used.toLocaleString()}),
+        h('td', {class: 'num', text: q.unlimited ? 'Unlimited' : q.included.toLocaleString()}),
+        h('td', {class: 'num', text: q.unlimited ? '—' : Math.max(0, q.included - q.used).toLocaleString()}),
+        h('td', {class: 'num', text: q.reset ? shortDate(q.reset) : '—'})))));
+  const remove = btn('Remove', event => act(event.currentTarget, async () => {
+    await api(base() + '/github/' + slot, {method: 'DELETE'});
+    flash = {text: info.title + ' removed.', tone: 'ok'};
+    render(false);
+  }, fail), 'quiet danger');
+  return section(info.title, info.meta,
+    h('div', {class: 'token'}, h('span', {class: 'mono token-mask', text: row.mask || 'No token'}),
+      row.token_type ? h('span', {class: 'badge', text: TOKEN_TYPE[row.token_type]}) : null, c.ok ? h('span', {class: 'badge ok', text: 'Works'}) : null),
+    days !== null && days <= 7 ? note(expiryText(days) + ' (' + shortDate(row.expiry) + '). ' + (days < 0 ? 'Replace this token.' : 'Create a new token in GitHub and replace this one before then.'), days < 0 ? 'error' : 'needs') : null,
+    h('dl', {class: 'kv'}, h('dt', {text: 'Account'}), h('dd', {text: c.login ? '@' + c.login : 'Not tested yet'}),
+      row.same_as_copilot ? [h('dt', {text: 'Token'}), h('dd', {text: 'Uses the Copilot token'})] : null,
+      h('dt', {text: 'Saved'}), h('dd', {text: when(row.saved_at)}),
+      h('dt', {text: 'Expiry'}), h('dd', {text: row.expiry ? shortDate(row.expiry) : 'Not set'}),
+      row.api_url !== 'https://api.github.com' ? [h('dt', {text: 'API'}), h('dd', {class: 'mono', text: row.api_url})] : null),
+    h('ul', {class: 'checks'}, checks), allowance,
+    h('div', {class: 'actions'}, btn('Test', run('/test', info.title + ' works.')),
+      slot === 'copilot' ? btn('Check Copilot', run('/check', 'Checked with GitHub Copilot.')) : null,
+      btn(row.same_as_copilot ? 'Use its own token' : 'Replace token', () => { replacing = slot; render(false); }), remove), status);
+}
+function tokenForm(slot, rows, status) {
+  const info = SLOT[slot], id = 'token-' + slot;
+  const token = h('input', {id, type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: info.placeholder, 'aria-describedby': id + '-help'});
+  const show = h('button', {class: 'btn', type: 'button', text: 'Show', 'aria-pressed': 'false', 'aria-controls': id});
+  show.addEventListener('click', () => {
+    const on = token.type === 'password';
+    token.type = on ? 'text' : 'password';
+    show.textContent = on ? 'Hide' : 'Show';
+    show.setAttribute('aria-pressed', String(on));
+  });
+  const expiry = h('input', {id: id + '-expiry', type: 'date'});
+  const apiUrl = h('input', {id: id + '-api', value: rows[slot]?.api_url || 'https://api.github.com', spellcheck: 'false'});
+  const reuse = slot === 'repositories' ? h('input', {type: 'checkbox', id: 'reuse-copilot', disabled: !rows.copilot}) : null;
+  const fields = h('div', {class: 'stack'},
+    h('div', {class: 'field'}, h('label', {for: id, text: info.title}), h('div', {class: 'pat'}, token, show), h('small', {id: id + '-help', text: info.help})),
+    h('div', {class: 'field'}, h('label', {for: id + '-expiry', text: 'Expiry (optional)'}), expiry, h('small', {text: 'Test fills this in when GitHub reports it.'})));
+  reuse?.addEventListener('change', () => { fields.hidden = reuse.checked; });
+  const save = btn('Save token', () => act(save, async () => {
+    const body = reuse?.checked ? {same_as_copilot: true, api_url: apiUrl.value} : {token: token.value, api_url: apiUrl.value, expiry: expiry.value ? new Date(expiry.value + 'T23:59:59').toISOString() : null};
+    await api(base() + '/github/' + slot, send('POST', body));
+    token.value = '';
+    replacing = null;
+    flash = {text: info.title + ' saved. Select Test to check it.', tone: 'ok'};
+    render(false);
+  }, error => { say(status, error.message, 'error'); token.focus(); }), 'primary');
+  return h('div', {class: 'form'},
+    reuse ? h('label', {class: 'check'}, reuse, rows.copilot ? ' Use the Copilot token for repositories too' : ' Use the Copilot token for repositories too (save it first)') : null,
+    fields,
+    h('details', {}, h('summary', {text: 'Advanced (GitHub Enterprise Server)'}), h('div', {class: 'field'}, h('label', {for: id + '-api', text: 'API URL'}), apiUrl)),
+    h('div', {class: 'actions'}, save, replacing === slot ? btn('Cancel', () => { replacing = null; render(false); }, 'quiet') : null));
+}
+
 /* settings */
 async function settingsPage(tab) {
-  if (!['azure', 'ai', 'project'].includes(tab)) tab = 'azure';
+  if (!['ai', 'project'].includes(tab)) tab = 'project';
   const data = await api(base() + '/settings');
-  const tabs = h('nav', {class: 'tabs', 'aria-label': 'Settings'}, [['azure', 'Azure DevOps'], ['ai', 'AI drafting'], ['project', 'Project']].map(([key, label]) => h('a', {href: at('settings/' + key), text: label, 'aria-current': key === tab ? 'page' : null})));
+  const tabs = h('nav', {class: 'tabs', 'aria-label': 'Settings'}, [['project', 'Project'], ['ai', 'AI drafting']].map(([key, label]) => h('a', {href: at('settings/' + key), text: label, 'aria-current': key === tab ? 'page' : null})));
   if (tab === 'project') {
     const d = ctx.project.details;
     const shown = flash ? note(flash.text, flash.tone) : null;
@@ -1037,39 +1188,73 @@ async function settingsPage(tab) {
       await api(base() + '/archive', send('POST', {archived: !d.archived}));
       location.hash = '#/projects';
     }), d.archived ? '' : 'danger');
-    return [head('Settings', 'Details for this project. Name and release are required; the rest is for reference.'), tabs, shown,
+    return [head('Settings', 'How this project drafts, and its details. Name and release are required; the rest is for reference.'), tabs, shown,
       section('Project details', null, projectForm(d)),
       section(d.archived ? 'Restore' : 'Archive', null, h('p', {class: 'lead', text: 'Archiving hides the project from the switcher. Its evidence, drafts and approvals stay on this computer, and All projects can restore it.'}), d.release ? archive : h('p', {class: 'muted', text: 'Save the project details first.'}))];
   }
   if (tab === 'ai') {
-    const ai = data.ai, b = ai.budget || {};
-    const budget = 'remaining_credits' in b ? b.remaining_credits.toFixed(1) + ' of ' + b.hard_cap_credits + ' credits left' : 'remaining_usd' in b ? '$' + b.remaining_usd.toFixed(2) + ' of $' + b.hard_cap_usd.toFixed(2) + ' left' : '—';
-    return [head('Settings', 'AI drafting is configured in the ignored .env file on this computer.'), tabs,
-      section('AI drafting', null, h('dl', {class: 'kv'}, h('dt', {text: 'Provider'}), h('dd', {text: ai.provider}), h('dt', {text: 'Model'}), h('dd', {text: ai.model || '—'}),
-        h('dt', {text: 'Company data clearance'}), h('dd', {text: ai.real_data_approval || 'Not recorded'}), h('dt', {text: 'Budget'}), h('dd', {class: 'num', text: budget}))),
-      section('Guardrails', null, h('ul', {class: 'rows'},
-        h('li', {text: 'Every AI call goes through the cost ledger, the response cache, the claim validator and the data guard.'}),
-        h('li', {text: 'Personal OpenAI and Anthropic keys never receive company evidence; only the cleared GitHub Copilot account can.'}),
-        h('li', {text: 'The mock provider copies source text to exercise the pipeline, not to write prose.'})))];
+    const ai = data.ai, b = ai.budget || {}, id = ai.identity;
+    const status = h('p', {class: 'note'});
+    const shown = flash ? note(flash.text, flash.tone) : null;
+    flash = null;
+    const choice = (value, title, detail) => {
+      const button = h('button', {type: 'button', 'aria-pressed': String(ai.provider === value)}, h('b', {text: title}), h('small', {text: detail}));
+      button.addEventListener('click', () => ai.provider === value || act(button, async () => {
+        await api(base() + '/ai', send('POST', {provider: value}));
+        flash = {text: 'This project now drafts with ' + AI_NAME[value] + '.', tone: 'ok'};
+        render(false);
+      }, error => {
+        say(status, error.message, 'error');
+        if (error.action === 'Open GitHub') status.append(' ', h('a', {href: at('github'), text: 'Open GitHub'}));
+      }));
+      return button;
+    };
+    const who = {github_sign_in: 'your GitHub sign-in', project_token: 'the project Copilot token', environment: 'the token in .env'}[id.kind];
+    const cp = data.github.find(g => g.slot === 'copilot'), checked = cp?.checked.copilot;
+    const main = allowanceMain(checked?.allowance);
+    const cap = 'remaining_credits' in b ? b.remaining_credits.toFixed(1) + ' of ' + b.hard_cap_credits + ' credits left this month' : 'remaining_usd' in b ? '$' + b.remaining_usd.toFixed(2) + ' of $' + b.hard_cap_usd.toFixed(2) + ' left' : '—';
+    const copilot = ai.provider === 'copilot';
+    return [head('Settings', 'How this project drafts, and its details.'), tabs, shown,
+      h('div', {class: 'cols'},
+        h('div', {}, section('AI drafting', ai.source === 'project' ? 'this project' : 'default from .env',
+          h('div', {class: 'seg big', role: 'group', 'aria-label': 'AI provider'}, choice('mock', 'Offline rules', 'No AI. Copies cited source text.'), choice('copilot', 'GitHub Copilot', 'Drafts prose from the evidence.')),
+          status,
+          h('dl', {class: 'kv', style: 'margin-top:16px'},
+            h('dt', {text: 'Drafting as'}), h('dd', {}, !copilot ? 'No account: nothing leaves this computer.' : who ? [id.login ? '@' + id.login + ' with ' : 'With ', who, ' ', h('span', {class: 'mono', text: id.mask})] : ['No Copilot identity yet. ', h('a', {href: at('github'), text: 'Add a Copilot token'})]),
+            copilot ? [h('dt', {text: 'Model'}), h('dd', {text: ai.model || 'Chosen by Copilot (Auto)'})] : null,
+            copilot ? [h('dt', {text: 'GitHub allowance'}), h('dd', {}, main ? allowanceText(main) : ['Not read yet. ', h('a', {href: at('github'), text: 'Check Copilot on the GitHub page'})])] : null,
+            copilot ? [h('dt', {text: 'This app\'s cap'}), h('dd', {class: 'num', text: cap})] : null,
+            copilot ? h('dt', {text: 'Company data'}) : null, copilot ? h('dd', {}, checked ? [h('span', {class: 'badge ' + (checked.cleared ? 'ok' : ''), text: checked.cleared ? 'Cleared' : 'Not cleared'}), checked.cleared ? ' this account may receive company evidence' : ' only synthetic evidence is sent to this account'] : ai.real_data_approval || 'Not recorded') : null))),
+        h('div', {}, section('Guardrails', 'always on', h('ul', {class: 'rows'},
+          h('li', {text: 'Every AI call goes through the cost ledger, the response cache, the claim validator and the data guard.'}),
+          h('li', {text: 'Numbers, IDs and coverage come from code. The AI only writes prose around them.'}),
+          h('li', {text: 'Personal OpenAI and Anthropic keys never receive company evidence; only the cleared GitHub Copilot account can.'}),
+          h('li', {text: 'Offline rules copy cited source text to exercise the pipeline, not to write prose.'})))))];
   }
+}
+
+/* azure devops */
+async function azurePage() {
+  const data = await api(base() + '/settings');
   const connection = data.connections.find(c => c.document_type === null);
   const overrides = data.connections.filter(c => c.document_type);
   const shown = flash ? note(flash.text, flash.tone) : null;
   flash = null;
-  return [head('Settings', 'The project connection is shared by every document that does not use its own.'), tabs, shown,
+  return [head('Azure DevOps', 'Requirements, tests and results are read from Azure DevOps, never written. The project connection is shared by every document that does not use its own.'), shown,
     data.encryption_configured ? null : note('Saving a PAT needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
     h('div', {class: 'cols'},
       section('Azure DevOps connection', 'read-only', connectionForm(null, connection, () => render(false))),
       h('div', {},
         section('Document connections', null, overrides.length ? h('ul', {class: 'rows'}, overrides.map(c => h('li', {}, h('a', {href: at('documents/') + c.document_type, text: SHORT[c.document_type]}), h('span', {class: 'muted', text: c.org_url.replace(/^https:\/\//, '') + ' · ' + c.project_name})))) : h('p', {class: 'muted', text: 'None. A document page can switch to its own connection.'})),
-        section('PAT activity', 'never the token itself', data.audit.length ? h('ul', {class: 'rows'}, data.audit.map(e => h('li', {}, h('span', {text: e.action.replaceAll('_', ' ') + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)})))) : h('p', {class: 'muted', text: 'No activity yet.'})),
-        section('Other sources', null, h('p', {class: 'muted', text: 'Requirements, tests and code links come from Azure DevOps and uploaded files. GitHub and SharePoint connections are not available in this version.'}))))];
+        section('Token activity', 'never the token itself', data.audit.length ? h('ul', {class: 'rows'}, data.audit.map(e => h('li', {}, h('span', {text: e.action.replaceAll('_', ' ') + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)})))) : h('p', {class: 'muted', text: 'No activity yet.'}))))];
 }
 
 /* start */
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  $('theme').textContent = theme === 'dark' ? 'Light appearance' : 'Dark appearance';
+  const label = theme === 'dark' ? 'Light appearance' : 'Dark appearance';
+  $('theme').replaceChildren(icon(theme === 'dark' ? ICON.sun : ICON.moon, 16));
+  $('theme').setAttribute('aria-label', label); $('theme').title = label;
   try { localStorage.setItem('dhf-theme', theme); } catch {}
 }
 async function start() {
@@ -1118,6 +1303,3 @@ start().catch(error => {
   if (error.github) $('startup-text').after(h('a', {class: 'btn', href: '/api/github/login', text: 'Sign in with GitHub'}));
 });
 })();
-</script>
-</body>
-</html>

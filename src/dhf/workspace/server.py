@@ -553,6 +553,9 @@ def make_workspace_server(
             question = re.fullmatch(r"/questions/(\d+)", path)
             if question and self.command == "POST":
                 return self.json(200, workspace.answer(actor, int(question[1]), self.json_body()))
+            existing = re.fullmatch(r"/documents/([a-z]+)/existing(?:/(.*))?", path)
+            if existing:
+                return self.existing_route(pid, workspace, actor, existing[1], existing[2] or "")
             document = re.fullmatch(r"/documents/([a-z]+)/(\w+)(?:/([\w.-]+))?", path)
             if document:
                 return self.document_route(pid, workspace, actor, *document.groups())
@@ -654,6 +657,31 @@ def make_workspace_server(
                 workspace.delete_upload(actor, doc, target)
                 return self.json(200, {})
             raise WorkspaceError(404, "Document route not found.")
+
+        def existing_route(
+            self,
+            pid: str,
+            workspace: Workspace,
+            actor: str,
+            doc: str,
+            tail: str,
+        ) -> None:
+            if not tail:
+                if self.command == "GET":
+                    return self.json(200, workspace.existing_state(actor, doc))
+                if self.command == "POST":
+                    oid = self.json_body().get("original_id")
+                    if not isinstance(oid, str) or not oid:
+                        raise WorkspaceError(400, "Choose an existing Word document.")
+                    return self.json(200, workspace.select_existing(actor, doc, oid))
+            if tail == "findings":
+                if self.command == "GET":
+                    return self.json(200, workspace.existing_findings(actor, doc))
+                if self.command == "POST":
+                    return self.json(200, workspace.decide_findings(actor, doc, self.json_body()))
+            if tail == "findings/replace" and self.command == "POST":
+                return self.json(201, workspace.add_manual_replace(actor, doc, self.json_body()))
+            raise WorkspaceError(404, "Review route not found.")
 
     server = LocalServer(("127.0.0.1", port), Handler)
     host, port = server.server_address

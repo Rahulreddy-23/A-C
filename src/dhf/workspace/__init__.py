@@ -18,7 +18,7 @@ import yaml
 from cryptography.fernet import Fernet, InvalidToken
 
 from dhf.config import setting
-from dhf.generate import generate_document
+from dhf.generate import generate_document, load_spec
 from dhf.generate.knowledge import KNOWLEDGE_PARAM
 from dhf.generate.knowledge import code_candidates as find_code_candidates
 from dhf.generate.support import support_comments
@@ -37,6 +37,12 @@ from dhf.review import (
     resolve_suggestion,
     review_validation,
 )
+from dhf.review.existing import (
+    document_findings,
+    requirement_coverage,
+    review_rules,
+)
+from dhf.review.existing import outline as document_outline
 from dhf.review.questions import (
     answer_artifact,
     model_questions,
@@ -165,6 +171,38 @@ CREATE TABLE IF NOT EXISTS document_events (
     at TEXT NOT NULL,
     detail TEXT NOT NULL,
     PRIMARY KEY (project_id, id)
+);
+CREATE TABLE IF NOT EXISTS original_documents (
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    id TEXT NOT NULL,
+    document_type TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    filename TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    encrypted BLOB NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, id)
+);
+CREATE TABLE IF NOT EXISTS review_targets (
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    document_type TEXT NOT NULL,
+    original_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, document_type)
+);
+CREATE TABLE IF NOT EXISTS review_findings (
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    document_type TEXT NOT NULL,
+    original_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    finding TEXT NOT NULL,
+    status TEXT NOT NULL,
+    decided_by TEXT,
+    decided_at TEXT,
+    rationale TEXT,
+    PRIMARY KEY (project_id, document_type, original_id, id)
 );
 """
 CODE_CLASSES = ("implements:code_file", "implements:code_change")
@@ -867,6 +905,35 @@ class Workspace:
                     AND digest=:digest""",
                 row,
             ).fetchone()
+            if (
+                role == f"existing_{doc}"
+                and Path(filename).suffix.lower() == ".docx"
+                and setting("APP_ENCRYPTION_KEY")
+            ):
+                raw_digest = hashlib.sha256(raw).hexdigest()
+                held = db.execute(
+                    """SELECT id FROM original_documents WHERE project_id=? AND document_type=?
+                       AND kind='original' AND filename=? AND digest=?""",
+                    (self.project_id, doc, upload["filename"], raw_digest),
+                ).fetchone()
+                if held is None:
+                    encrypted = self.cipher().encrypt(raw)
+                    db.execute(
+                        """INSERT INTO original_documents (
+                               project_id, id, document_type, kind, version, filename, digest,
+                               encrypted, created_by, created_at
+                           ) VALUES (?,?,?,'original',1,?,?,?,?,?)""",
+                        (
+                            self.project_id,
+                            uuid4().hex,
+                            doc,
+                            upload["filename"],
+                            raw_digest,
+                            encrypted,
+                            actor,
+                            row["uploaded_at"],
+                        ),
+                    )
             return {**dict(saved), "redactions": upload["redactions"]}
 
     def delete_upload(self, actor: str, doc: str, file_id: str) -> None:
@@ -1058,7 +1125,22 @@ class Workspace:
         )
         unknown = [u for r in self.repos(actor) for u in r.get("unknown", [])]
         candidates = self.code_candidates(self.project_graph(actor))
-        findings: list[dict] = []
+        with self.database() as db:
+            clarify_rows = db.execute(
+                """SELECT document_type, id, finding FROM review_findings
+                   WHERE project_id=? AND status='needs_clarification'
+                   ORDER BY document_type, id""",
+                (self.project_id,),
+            ).fetchall()
+        findings = [
+            {
+                "document": r["document_type"],
+                "finding": r["id"],
+                "comment": json.loads(r["finding"]).get("comment") or r["id"],
+                "evidence": json.loads(r["finding"]).get("evidence", []),
+            }
+            for r in clarify_rows
+        ]
         fresh = rule_questions(rules, doc_entries, sfmea_graph, unknown, candidates, findings)
         fresh.extend(model_qs)
         with self.database() as db:
@@ -1947,6 +2029,260 @@ class Workspace:
             if default
             else None,
         }
+
+    def decrypt_original(self, row: sqlite3.Row) -> bytes:
+        try:
+            return self.cipher().decrypt(row["encrypted"])
+        except InvalidToken:
+            raise WorkspaceError(
+                503, "The encrypted document cannot be decrypted with APP_ENCRYPTION_KEY."
+            ) from None
+
+    def original_blocks(self, doc: str, row: sqlite3.Row) -> list[dict]:
+        from io import BytesIO
+
+        from dhf.ingest.documents import docx_blocks
+
+        raw = self.decrypt_original(row)
+        with self.database() as db:
+            tokens = [self.credential(r) for r in self.connections(db)]
+            tokens += [self.github_token(slot) for slot in ("copilot", "repositories")]
+        redactor = SecretRedactor([t for t in tokens if t])
+        blocks, _ = docx_blocks(BytesIO(raw), redactor.word_paragraph)
+        return blocks
+
+    def existing_target(self, db: sqlite3.Connection, doc: str) -> sqlite3.Row | None:
+        picked = db.execute(
+            "SELECT original_id FROM review_targets WHERE project_id=? AND document_type=?",
+            (self.project_id, doc),
+        ).fetchone()
+        if picked is not None:
+            row = db.execute(
+                """SELECT * FROM original_documents
+                   WHERE project_id=? AND document_type=? AND id=? AND kind='original'""",
+                (self.project_id, doc, picked["original_id"]),
+            ).fetchone()
+            if row is not None:
+                return row
+        return db.execute(
+            """SELECT * FROM original_documents
+               WHERE project_id=? AND document_type=? AND kind='original'
+               ORDER BY created_at DESC LIMIT 1""",
+            (self.project_id, doc),
+        ).fetchone()
+
+    def existing_state(self, actor: str, doc: str) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        with self.database() as db:
+            originals = db.execute(
+                """SELECT id, filename, digest, version, created_by, created_at
+                   FROM original_documents
+                   WHERE project_id=? AND document_type=? AND kind='original'
+                   ORDER BY created_at DESC""",
+                (self.project_id, doc),
+            ).fetchall()
+            files = db.execute(
+                """SELECT id, kind, version, filename, digest, created_by, created_at
+                   FROM original_documents
+                   WHERE project_id=? AND document_type=?
+                   ORDER BY created_at DESC""",
+                (self.project_id, doc),
+            ).fetchall()
+            target = self.existing_target(db, doc)
+        doc_outline = document_outline(self.original_blocks(doc, target)) if target else None
+        return {
+            "target_id": target["id"] if target else None,
+            "originals": [dict(r) for r in originals],
+            "files": [dict(r) for r in files],
+            "outline": doc_outline,
+        }
+
+    def select_existing(self, actor: str, doc: str, original_id: str) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT id FROM original_documents
+                   WHERE project_id=? AND document_type=? AND id=? AND kind='original'""",
+                (self.project_id, doc, original_id),
+            ).fetchone()
+            if row is None:
+                raise WorkspaceError(404, "Existing Word document not found.")
+            prev = db.execute(
+                "SELECT original_id FROM review_targets WHERE project_id=? AND document_type=?",
+                (self.project_id, doc),
+            ).fetchone()
+            if prev is None or prev["original_id"] != original_id:
+                db.execute(
+                    "DELETE FROM review_findings WHERE project_id=? AND document_type=?",
+                    (self.project_id, doc),
+                )
+            db.execute(
+                """INSERT INTO review_targets (project_id, document_type, original_id, updated_at)
+                   VALUES (?,?,?,?) ON CONFLICT(project_id, document_type)
+                   DO UPDATE SET original_id=excluded.original_id,
+                   updated_at=excluded.updated_at""",
+                (self.project_id, doc, original_id, now()),
+            )
+        return self.existing_state(actor, doc)
+
+    @staticmethod
+    def finding_row(row: sqlite3.Row) -> dict:
+        return {
+            "id": row["id"],
+            "original_id": row["original_id"],
+            "finding": json.loads(row["finding"]),
+            "status": row["status"],
+            "decided_by": row["decided_by"],
+            "decided_at": row["decided_at"],
+            "rationale": row["rationale"],
+        }
+
+    def existing_findings(self, actor: str, doc: str, refresh: bool = False) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        with self.database() as db:
+            target = self.existing_target(db, doc)
+        if target is None:
+            raise WorkspaceError(404, "Upload an existing Word document first.")
+        blocks = self.original_blocks(doc, target)
+        doc_outline = document_outline(blocks)
+        graph = self.graph(actor, doc)
+        cov = requirement_coverage(blocks, graph)
+        with self.database() as db:
+            existing = db.execute(
+                """SELECT * FROM review_findings
+                   WHERE project_id=? AND document_type=? AND original_id=? ORDER BY id""",
+                (self.project_id, doc, target["id"]),
+            ).fetchall()
+        if not existing or refresh:
+            spec = load_spec(doc)
+            computed = document_findings(doc, doc_outline, blocks, spec, graph, review_rules())
+            with self.database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                held = {
+                    r["id"]: r
+                    for r in db.execute(
+                        """SELECT * FROM review_findings
+                           WHERE project_id=? AND document_type=? AND original_id=?""",
+                        (self.project_id, doc, target["id"]),
+                    ).fetchall()
+                }
+                for item in computed:
+                    if item["id"] not in held:
+                        db.execute(
+                            """INSERT INTO review_findings (
+                                   project_id, document_type, original_id, id, finding, status
+                               ) VALUES (?,?,?,?,?,'proposed')""",
+                            (self.project_id, doc, target["id"], item["id"], canonical(item)),
+                        )
+                existing = db.execute(
+                    """SELECT * FROM review_findings
+                       WHERE project_id=? AND document_type=? AND original_id=? ORDER BY id""",
+                    (self.project_id, doc, target["id"]),
+                ).fetchall()
+        return {
+            "original_id": target["id"],
+            "filename": target["filename"],
+            "outline": doc_outline,
+            "coverage": cov,
+            "findings": [self.finding_row(r) for r in existing],
+        }
+
+    def decide_findings(self, actor: str, doc: str, body: dict) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        ids = body.get("ids")
+        status = body.get("status")
+        rationale = body.get("rationale", "")
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            raise WorkspaceError(400, "Select at least one finding.")
+        if status not in ("approved", "rejected", "needs_clarification", "proposed"):
+            raise WorkspaceError(400, "Choose approved, rejected, or needs_clarification.")
+        if status != "proposed" and (not isinstance(rationale, str) or not rationale.strip()):
+            raise WorkspaceError(422, "Enter a rationale for this review decision.")
+        note_text = rationale.strip()[:2000] if isinstance(rationale, str) else ""
+        at = now()
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            target = self.existing_target(db, doc)
+            if target is None:
+                raise WorkspaceError(404, "Upload an existing Word document first.")
+            updated = 0
+            for fid in dict.fromkeys(ids):
+                updated += db.execute(
+                    """UPDATE review_findings SET status=?, decided_by=?, decided_at=?, rationale=?
+                       WHERE project_id=? AND document_type=? AND original_id=? AND id=?""",
+                    (status, actor, at, note_text, self.project_id, doc, target["id"], fid),
+                ).rowcount
+            if not updated:
+                raise WorkspaceError(404, "Finding not found.")
+        self.log_event(
+            doc,
+            "findings_decided",
+            None,
+            actor,
+            {"ids": list(dict.fromkeys(ids)), "status": status, "rationale": note_text},
+            at=at,
+        )
+        return self.existing_findings(actor, doc)
+
+    def add_manual_replace(self, actor: str, doc: str, body: dict) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        find = body.get("find")
+        replace = body.get("replace", "")
+        if not isinstance(find, str) or not find.strip():
+            raise WorkspaceError(422, "Enter the exact text to find.")
+        if not isinstance(replace, str):
+            raise WorkspaceError(422, "Enter the replacement text.")
+        rules = review_rules()["manual_replace"]
+        at = now()
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            target = self.existing_target(db, doc)
+            if target is None:
+                raise WorkspaceError(404, "Upload an existing Word document first.")
+            count = db.execute(
+                """SELECT count(*) FROM review_findings
+                   WHERE project_id=? AND document_type=? AND original_id=? AND id LIKE 'F-M%'""",
+                (self.project_id, doc, target["id"]),
+            ).fetchone()[0]
+            fid = f"F-M{count + 1:03d}"
+            item = {
+                "id": fid,
+                "severity": rules["severity"],
+                "category": rules["category"],
+                "anchor": {"heading": None, "text": find},
+                "evidence": [],
+                "action": "replace",
+                "proposed_text": replace,
+                "comment": rules["comment"].format(find=find, replace=replace),
+            }
+            db.execute(
+                """INSERT INTO review_findings (
+                       project_id, document_type, original_id, id, finding, status,
+                       decided_by, decided_at, rationale
+                   ) VALUES (?,?,?,?,?,'approved',?,?,?)""",
+                (
+                    self.project_id,
+                    doc,
+                    target["id"],
+                    fid,
+                    canonical(item),
+                    actor,
+                    at,
+                    "Manual find-and-replace",
+                ),
+            )
+            saved = db.execute(
+                """SELECT * FROM review_findings
+                   WHERE project_id=? AND document_type=? AND original_id=? AND id=?""",
+                (self.project_id, doc, target["id"], fid),
+            ).fetchone()
+        return self.finding_row(saved)
 
     def project_graph(self, actor: str) -> dict:
         return merged_graph([self.graph(actor, doc) for doc in DOC_TYPES])

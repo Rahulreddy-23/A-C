@@ -394,7 +394,7 @@ def test_code_context_never_truncates_the_sections_own_evidence() -> None:
     section = {
         "id": "behavior",
         "title": "Alarm latching",
-        "prompt": "design.unit_behavior@2",
+        "prompt": "design.unit_behavior@3",
         "allowed_kinds": ["sourced"],
         "synthesis": True,
         "mode": "ai",

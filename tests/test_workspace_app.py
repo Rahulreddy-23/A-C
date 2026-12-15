@@ -114,8 +114,45 @@ def test_workspace_page_routes_exist_and_load_nothing_external() -> None:
     for route in set(re.findall(r'href="#/([a-z]+)', page)):
         assert route + ":" in page  # each linked area has a page handler
     assert "questions:" in page and 'id="q-pop"' in page and 'id="q-btn"' in page
+    assert "changes:" in page and "Review an existing document" in page
+    assert "existing-inputs" in page and "existing-gaps" in page and "existing-finalize" in page
     script = re.search(r"<script>(.*?)</script>", page, re.S)
     assert script and ".innerHTML" not in script[1]  # evidence text is always set as text
+
+
+def test_review_mode_synthetic_kestrel_sad_end_to_end(tmp_path: Path, monkeypatch) -> None:
+    from cryptography.fernet import Fernet
+    from docx import Document
+
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path / "llm"))
+    ws = Workspace(tmp_path / "kestrel", "kestrel", "owner", ["peer"])
+    ws.save_details("owner", ProjectInput(name="Kestrel Pump", release="1.1"))
+    graph = ingest_fixtures()
+    for item in graph["artifacts"]:
+        item["attributes"]["synthetic"] = True
+    monkeypatch.setattr(Workspace, "evidence_graph", lambda self, actor, doc: graph)
+    doc = Document()
+    doc.add_heading("Kestrel Software Architecture Document", level=1)
+    doc.add_heading("Purpose, scope and definitions", level=2)
+    doc.add_paragraph("Covers SRS-001. Details are TBD.")
+    buf = BytesIO()
+    doc.save(buf)
+    ws.upload("owner", "sad", "existing_sad", "kestrel_sad_v1.docx", buf.getvalue())
+    state = ws.existing_state("owner", "sad")
+    assert state["target_id"] and state["outline"]["headings"]
+    findings = ws.existing_findings("owner", "sad")["findings"]
+    assert findings
+    ws.decide_findings(
+        "owner", "sad", {"ids": [findings[0]["id"]], "status": "approved", "rationale": "Verified"}
+    )
+    red = ws.generate_existing_redline("owner", "sad")
+    assert red["stats"]["placed"] == 1
+    _, raw_red = ws.download_existing_file("owner", "sad", red["file_id"])
+    up = ws.upload_reviewed_copy("owner", "sad", "kestrel_sad_reviewed.docx", raw_red)
+    assert not up["unrelated"]
+    fin = ws.finalize_existing("owner", "sad", {"confirm": True})
+    assert fin["filename"] == "sad_FINAL_v1.docx" and fin["revisions"]["unresolved"] == 0
 
 
 def wait_for_draft(client, doc: str) -> dict:

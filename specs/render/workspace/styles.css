@@ -393,4 +393,9 @@ main{padding:18px 16px 48px}
 .tl-detail{display:grid;gap:12px;padding-top:10px;border-top:1px solid var(--line-soft)}
 .tl-reasons{display:grid;gap:6px;padding:10px 12px;border-radius:6px;background:var(--sunken)}
 .tl-reasons h3{font-size:13px;font-weight:650}
+/* review mode */
+.mode-switch{align-self:flex-start}
+.outline-list{display:grid;gap:4px;margin-bottom:12px;font-size:13.5px}
+.outline-list li{padding:3px 0;border-bottom:1px solid var(--line-soft)}
+.outline-list li:last-child{border-bottom:0}
 @media(max-width:1000px){.graph-wrap{grid-template-columns:1fr}.inspector{position:static;max-height:none}.repo-form{grid-template-columns:1fr}.repo-form>.btn{margin-top:0;justify-self:start}}

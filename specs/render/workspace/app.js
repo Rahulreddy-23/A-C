@@ -480,12 +480,22 @@ function projectForm(details) {
 
 /* documents */
 const STEPS = [['inputs', 'Inputs'], ['evidence', 'Evidence'], ['draft', 'Draft'], ['review', 'Review'], ['approve', 'Approve']];
+const EXISTING_STEPS = [
+  ['existing-inputs', 'Inputs'], ['existing-requirements', 'Requirements'],
+  ['existing-gaps', 'Gap review'], ['existing-redline', 'Redline'], ['existing-finalize', 'Finalize']
+];
 const STAGE_STEP = {no_inputs: 0, inputs_ready: 2, draft: 3, in_review: 3, ready: 4, approved: 4};
+let lastRedlinePreview = null, lastReviewedState = null;
 async function documentPage(doc, step) {
   if (!DOCS.includes(doc)) doc = 'sad';
   const profile = ctx.session.profile.documents[doc];
   const row = ctx.project.documents.find(d => d.type === doc);
   const future = !!profile.future;
+  const reviewMode = !future && typeof step === 'string' && step.startsWith('existing-');
+  const modeSwitch = !future ? h('div', {class: 'seg mode-switch', role: 'group', 'aria-label': 'Document mode'},
+    h('button', {type: 'button', text: 'Write a draft', 'aria-pressed': String(!reviewMode), onclick: () => { if (reviewMode) location.hash = at('documents/' + doc + '/inputs'); }}),
+    h('button', {type: 'button', text: 'Review an existing document', 'aria-pressed': String(reviewMode), onclick: () => { if (!reviewMode) location.hash = at('documents/' + doc + '/existing-inputs'); }})) : null;
+  if (reviewMode) return existingDocumentPage(doc, step, profile, row, modeSwitch);
   const steps = future ? STEPS.slice(0, 2) : STEPS;
   const reached = Math.min(STAGE_STEP[row?.stage] ?? 0, steps.length - 1);
   let index = steps.findIndex(([key]) => key === step);
@@ -542,7 +552,234 @@ async function documentPage(doc, step) {
     h('div', {}, h('div', {class: 'title-row'}, h('h1', {text: profile.title + ' (' + SHORT[doc] + ')'}), label ? h('span', {class: 'badge ' + tone, text: label}) : null),
       h('p', {text: future ? 'Collect this document\'s inputs now. Drafting it from the browser is not available yet.' : draft ? 'Draft v' + draft.version + ' · generated ' + when(draft.generated_at) + ' with ' + (AI_NAME[draft.model.provider] || draft.model.provider) : 'Inputs, a cited draft, review and approval for this document.'})),
     draft ? h('div', {class: 'actions'}, download(docRoute(doc) + '/files/' + doc + '.docx', 'Word'), download(docRoute(doc) + '/files/' + doc + '.md', 'Markdown', 'btn quiet')) : null);
-  return [title, needsRelease(), stepper, shown, h('div', {class: 'step-body'}, body), nav];
+  return [title, modeSwitch, needsRelease(), stepper, shown, h('div', {class: 'step-body'}, body), nav];
+}
+async function existingDocumentPage(doc, step, profile, row, modeSwitch) {
+  const projectName = ctx.project.details.name || ctx.pid;
+  let index = EXISTING_STEPS.findIndex(([k]) => k === step);
+  if (index < 0) index = 0;
+  const key = EXISTING_STEPS[index][0];
+  const shown = flash ? note(flash.text, flash.tone) : null;
+  flash = null;
+  const [exState, inputs] = await Promise.all([api(docRoute(doc) + '/existing'), api(docRoute(doc) + '/inputs')]);
+  const hasOrig = exState.originals.length > 0 && Boolean(exState.target_id);
+  const redlines = exState.files.filter(f => f.kind === 'redline');
+  const reviewed = exState.files.filter(f => f.kind === 'reviewed');
+  const finals = exState.files.filter(f => f.kind === 'final');
+  const sub = {
+    'existing-inputs': hasOrig ? plural(exState.originals.length, 'Word file') : 'Upload a .docx',
+    'existing-requirements': inputs.snapshot ? plural(inputs.snapshot.requirements, 'requirement') : inputs.uploads.length ? plural(inputs.uploads.length, 'file') : 'Snapshot inputs',
+    'existing-gaps': hasOrig ? 'Deterministic findings' : 'Choose a file first',
+    'existing-redline': redlines.length ? 'v' + redlines[0].version + ' generated' : 'After gap review',
+    'existing-finalize': finals.length ? 'FINAL v' + finals[0].version : reviewed.length ? 'Reviewed uploaded' : 'Upload & finalize'
+  };
+  const stepper = h('nav', {class: 'stepper', 'aria-label': 'Existing document review steps', style: 'grid-template-columns:repeat(5,minmax(0,1fr))'},
+    EXISTING_STEPS.map(([k, label], i) => h('a', {href: at('documents/' + doc + '/' + k), 'aria-current': i === index ? 'step' : null},
+      h('span', {class: 'n', 'aria-hidden': 'true'}, String(i + 1)),
+      h('span', {class: 'grow'}, h('b', {text: label}), h('small', {text: sub[k]})))));
+  let body;
+  if (key === 'existing-inputs') body = existingInputsView(doc, exState, inputs);
+  else if (key === 'existing-requirements') body = existingReqsView(doc, inputs);
+  else if (key === 'existing-gaps') body = hasOrig ? await existingGapsView(doc) : empty('Upload an existing Word document first', 'Add an existing ' + SHORT[doc] + ' (.docx) on the Inputs step to run gap analysis.', link(at('documents/' + doc + '/existing-inputs'), 'Go to Inputs', 'btn primary'));
+  else if (key === 'existing-redline') body = hasOrig ? existingRedlineView(doc, redlines) : empty('Upload an existing Word document first', 'Choose the document and approve findings before generating a tracked-change copy.', link(at('documents/' + doc + '/existing-inputs'), 'Go to Inputs', 'btn primary'));
+  else body = existingFinalizeView(doc, exState.files, redlines, reviewed, finals);
+  const prev = EXISTING_STEPS[index - 1], next = EXISTING_STEPS[index + 1];
+  const nav = h('div', {class: 'step-nav'},
+    prev ? link(at('documents/' + doc + '/' + prev[0]), 'Back: ' + prev[1], 'btn quiet') : h('span'),
+    next ? link(at('documents/' + doc + '/' + next[0]), 'Next: ' + next[1], 'btn primary') : null);
+  const title = head(profile.title + ' (' + SHORT[doc] + ')', projectName + ' · Review an existing Word document: find gaps, apply approved tracked changes, and finalize a clean copy.');
+  return [title, modeSwitch, stepper, shown, h('div', {class: 'step-body'}, body), nav];
+}
+function existingInputsView(doc, exState, inputs) {
+  const status = h('p', {class: 'note'});
+  const role = 'existing_' + doc;
+  const picker = h('input', {type: 'file', accept: '.docx', 'aria-label': 'Upload existing ' + SHORT[doc] + ' (.docx)'});
+  const uploadBtn = h('label', {class: 'btn primary file-pick'}, 'Upload existing .docx', picker);
+  picker.addEventListener('change', () => {
+    const file = picker.files?.[0];
+    if (!file) return;
+    act(uploadBtn, async () => {
+      say(status, 'Encrypting and reading ' + file.name + '…');
+      await api(docRoute(doc) + '/uploads/' + role, {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Input-Filename': encodeURIComponent(file.name)}, body: file});
+      flash = {text: 'Uploaded ' + file.name + ' (encrypted at rest).', tone: 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'));
+  });
+  const targetPicker = exState.originals.length ? h('div', {class: 'field', style: 'margin-top:12px'},
+    h('label', {for: 'ex-target', text: 'Target document for review'}),
+    h('select', {id: 'ex-target', onchange: event => act(null, async () => {
+      await api(docRoute(doc) + '/existing', send('POST', {original_id: event.target.value}));
+      lastRedlinePreview = null; lastReviewedState = null;
+      flash = {text: 'Switched target document and reset findings.', tone: 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'))},
+      exState.originals.map(o => h('option', {value: o.id, selected: o.id === exState.target_id, text: o.filename + ' · ' + when(o.created_at)})))) : h('p', {class: 'muted', text: 'No existing .docx uploaded yet.'});
+  const left = section('Existing Word document', 'stored encrypted at rest',
+    h('p', {class: 'lead', text: 'The original .docx is encrypted with APP_ENCRYPTION_KEY. Review findings write tracked changes only into a copy.'}),
+    h('div', {class: 'actions'}, uploadBtn), targetPicker, status);
+  const ol = exState.outline;
+  const right = section('Document outline', ol ? plural(ol.headings.length, 'heading') + ' · ' + plural(ol.tables, 'table') : 'no file selected',
+    ol ? [
+      ol.headings.length ? h('ul', {class: 'outline-list'}, ol.headings.map(hd => h('li', {style: 'padding-left:' + ((hd.level - 1) * 14) + 'px', text: hd.text}))) : h('p', {class: 'muted', text: 'No styled headings detected.'}),
+      h('h3', {class: 'q-sec-title', text: 'Referenced IDs (' + ol.ids.length + ')'}),
+      ol.ids.length ? ids(ol.ids) : h('p', {class: 'muted', text: 'No artifact IDs found.'})
+    ] : h('p', {class: 'muted', text: 'Upload an existing .docx to inspect its headings, tables and referenced IDs.'}));
+  return h('div', {class: 'cols'}, h('div', {}, left), h('div', {}, right));
+}
+function existingReqsView(doc, inputs) {
+  return h('div', {class: 'cols'},
+    h('div', {}, sourceSection(doc, inputs)),
+    h('div', {}, evidenceSection(inputs)));
+}
+let gapStatusFilter = 'all';
+async function existingGapsView(doc) {
+  const data = await api(docRoute(doc) + '/existing/findings');
+  const status = h('p', {class: 'note'});
+  const covCounts = {Covered: 0, Partial: 0, Missing: 0};
+  for (const r of data.coverage) covCounts[r.status] = (covCounts[r.status] || 0) + 1;
+  const selected = new Set();
+  const rationale = h('input', {id: 'ex-rationale', maxlength: '2000', placeholder: 'Rationale for your review decision (required)'});
+  const countLabel = h('span', {class: 'muted'});
+  const bulkAct = (nextStatus, button) => {
+    if (!selected.size) return;
+    if (!rationale.value.trim()) { say(status, 'Enter a rationale for this review decision.', 'error'); rationale.focus(); return; }
+    act(button, async () => {
+      await api(docRoute(doc) + '/existing/findings', send('POST', {ids: [...selected], status: nextStatus, rationale: rationale.value}));
+      flash = {text: 'Updated ' + plural(selected.size, 'finding') + ' to ' + nextStatus.replace('_', ' ') + '.', tone: 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'));
+  };
+  const approveBtn = btn('Approve selected', e => bulkAct('approved', e.currentTarget), 'primary');
+  const rejectBtn = btn('Reject selected', e => bulkAct('rejected', e.currentTarget), 'danger');
+  const clarifyBtn = btn('Needs clarification', e => bulkAct('needs_clarification', e.currentTarget));
+  const body = h('tbody', {});
+  const allBox = h('input', {type: 'checkbox', 'aria-label': 'Select all shown findings'});
+  let shown = [];
+  const sync = () => {
+    countLabel.textContent = selected.size ? selected.size + ' selected' : '';
+    approveBtn.disabled = rejectBtn.disabled = clarifyBtn.disabled = !selected.size;
+    const picked = shown.filter(f => selected.has(f.id)).length;
+    allBox.checked = shown.length > 0 && picked === shown.length;
+    allBox.indeterminate = picked > 0 && picked < shown.length;
+  };
+  const F_TONE = {proposed: '', approved: 'ok', rejected: 'bad', needs_clarification: 'needs'};
+  const draw = () => {
+    shown = data.findings.filter(f => gapStatusFilter === 'all' || f.status === gapStatusFilter);
+    for (const id of [...selected]) if (!shown.some(f => f.id === id)) selected.delete(id);
+    body.replaceChildren(...(shown.length ? shown.map(row => {
+      const f = row.finding;
+      const box = h('input', {type: 'checkbox', 'aria-label': 'Select ' + row.id, checked: selected.has(row.id)});
+      box.addEventListener('change', () => { if (box.checked) selected.add(row.id); else selected.delete(row.id); sync(); });
+      const anchorText = [f.anchor?.heading, f.anchor?.text ? '“' + f.anchor.text + '”' : null].filter(Boolean).join(' · ') || 'Document end';
+      return h('tr', {},
+        h('td', {}, box),
+        h('td', {class: 'id', text: row.id}),
+        h('td', {}, h('span', {class: 'badge ' + (f.severity === 'major' ? 'bad' : 'warn'), text: f.severity})),
+        h('td', {text: f.category.replaceAll('_', ' ')}),
+        h('td', {class: 'muted', text: anchorText}),
+        h('td', {}, h('p', {text: f.comment}), f.proposed_text ? h('p', {class: 'help', text: 'Proposed: ' + f.proposed_text}) : null,
+          row.rationale ? h('p', {class: 'help', text: row.decided_by + ': ' + row.rationale}) : null),
+        h('td', {}, h('span', {class: 'badge ' + (F_TONE[row.status] || ''), text: row.status.replace('_', ' ')})));
+    }) : [h('tr', {}, h('td', {colspan: '7', class: 'muted', text: 'No findings match this filter.'}))]));
+    sync();
+  };
+  allBox.addEventListener('change', () => { for (const f of shown) { if (allBox.checked) selected.add(f.id); else selected.delete(f.id); } draw(); });
+  const filters = h('div', {class: 'seg', role: 'group', 'aria-label': 'Filter findings'},
+    [['all', 'All (' + data.findings.length + ')'], ['proposed', 'Proposed'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['needs_clarification', 'Needs clarification']].map(([k, label]) => {
+      const b = h('button', {type: 'button', text: label, 'aria-pressed': String(gapStatusFilter === k)});
+      b.addEventListener('click', () => { gapStatusFilter = k; filters.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(); });
+      return b;
+    }));
+  draw();
+  const findInput = h('input', {id: 'ex-find', placeholder: 'Exact text in document to replace'});
+  const replaceInput = h('input', {id: 'ex-replace', placeholder: 'Replacement text (leave blank to delete)'});
+  const addReplace = btn('Add replacement', e => act(e.currentTarget, async () => {
+    await api(docRoute(doc) + '/existing/findings/replace', send('POST', {find: findInput.value, replace: replaceInput.value}));
+    flash = {text: 'Added approved find-and-replace finding.', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')));
+  return [
+    data.coverage.length ? section('Requirement coverage', plural(data.coverage.length, 'requirement'),
+      h('div', {class: 'figures'}, [['Covered', covCounts.Covered, 's-ok'], ['Partial', covCounts.Partial, 's-warn'], ['Missing', covCounts.Missing, 's-gap']].map(([lbl, n, tone]) => h('div', {}, h('b', {class: n ? tone : '', text: String(n)}), lbl)))) : null,
+    section('Gap findings', data.filename,
+      h('div', {class: 'bulk'}, h('div', {class: 'field'}, h('label', {for: 'ex-rationale', text: 'Rationale (required for bulk decision)'}), rationale),
+        h('div', {class: 'actions'}, countLabel, approveBtn, rejectBtn, clarifyBtn)),
+      status,
+      h('div', {class: 'toolbar', style: 'margin-top:12px'}, filters),
+      h('div', {class: 'table-wrap'}, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, allBox), ['ID', 'Severity', 'Category', 'Anchor', 'Finding & proposed text', 'Status'].map(t => h('th', {scope: 'col', text: t})))), body))),
+    section('Manual find and replace', 'adds an approved tracked-change edit',
+      h('div', {class: 'fields'}, h('div', {class: 'field'}, h('label', {for: 'ex-find', text: 'Find exact text'}), findInput),
+        h('div', {class: 'field'}, h('label', {for: 'ex-replace', text: 'Replace with'}), replaceInput)),
+      h('div', {class: 'actions', style: 'margin-top:10px'}, addReplace))
+  ].filter(Boolean);
+}
+function existingRedlineView(doc, redlines) {
+  const status = h('p', {class: 'note'});
+  const genBtn = btn('Generate tracked-change copy', e => act(e.currentTarget, async () => {
+    say(status, 'Writing approved findings into a tracked-change copy…');
+    lastRedlinePreview = await api(docRoute(doc) + '/existing/redline', send('POST', {}));
+    flash = {text: 'Generated ' + lastRedlinePreview.filename + ' (' + plural(lastRedlinePreview.stats.placed, 'finding') + ' placed).', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')), 'primary');
+  const latest = redlines[0];
+  const prev = lastRedlinePreview && latest && lastRedlinePreview.file_id === latest.id ? lastRedlinePreview : null;
+  const previewRows = prev?.preview?.length ? h('div', {class: 'redline', style: 'margin-top:12px'},
+    prev.preview.filter(p => p.change !== 'equal' || p.comments.length).map(p => h('div', {class: 'rl-row ' + (p.change === 'insert' ? 'ins' : p.change === 'delete' ? 'del' : p.change === 'edit' ? 'edit' : '')},
+      h('div', {class: 'rl-gutter', text: p.change === 'equal' ? 'Note' : p.change}),
+      h('div', {class: 'rl-text'}, (p.runs || []).map(r => r.kind === 'ins' ? h('ins', {text: r.text}) : r.kind === 'del' ? h('del', {text: r.text}) : r.text)),
+      h('div', {class: 'rl-side'}, p.comments.map(c => h('p', {text: c})))))) : null;
+  return section('Tracked-change copy', latest ? 'latest: ' + latest.filename : 'not generated yet',
+    h('p', {class: 'lead', text: 'Approved findings are written as genuine Word insertions, deletions and comments by DHF Assistant (AI review) with Track Changes turned on.'}),
+    h('div', {class: 'actions'}, genBtn, latest ? download(docRoute(doc) + '/existing/files/' + latest.id, 'Download ' + latest.filename) : null),
+    prev?.stats?.not_placed?.length ? note('Could not place findings: ' + prev.stats.not_placed.join(', ') + '.', 'warn') : null,
+    prev ? h('p', {class: 'help', style: 'margin-top:8px', text: prev.stats.insertions + ' insertions · ' + prev.stats.deletions + ' deletions · ' + prev.stats.comments + ' comments'}) : null,
+    status, previewRows);
+}
+function existingFinalizeView(doc, files, redlines, reviewed, finals) {
+  const status = h('p', {class: 'note'});
+  const picker = h('input', {type: 'file', accept: '.docx', 'aria-label': 'Upload Word-reviewed copy (.docx)'});
+  const uploadBtn = h('label', {class: 'btn file-pick'}, 'Upload reviewed .docx', picker);
+  picker.addEventListener('change', () => {
+    const file = picker.files?.[0];
+    if (!file) return;
+    act(uploadBtn, async () => {
+      say(status, 'Inspecting open revisions in ' + file.name + '…');
+      lastReviewedState = await api(docRoute(doc) + '/existing/reviewed', {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Input-Filename': encodeURIComponent(file.name)}, body: file});
+      flash = {text: 'Uploaded ' + file.name + ' (' + plural(lastReviewedState.revisions.unresolved, 'open revision') + ').', tone: lastReviewedState.unrelated ? 'warn' : 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'));
+  });
+  const confirmBox = h('input', {type: 'checkbox', id: 'ex-confirm'});
+  const unrelatedBox = lastReviewedState?.unrelated ? h('input', {type: 'checkbox', id: 'ex-unrelated'}) : null;
+  const finalizeBtn = btn('Finalize clean document', e => {
+    if (!confirmBox.checked) { say(status, 'Confirm finalization first.', 'error'); return; }
+    act(e.currentTarget, async () => {
+      const done = await api(docRoute(doc) + '/existing/finalize', send('POST', {confirm: true, confirm_unrelated: Boolean(unrelatedBox?.checked)}));
+      flash = {text: 'Finalized ' + done.filename + ' (' + done.accepted + ' revisions accepted; 0 remaining).', tone: 'ok'};
+      render(false);
+    }, error => say(status, error.message, 'error'));
+  }, 'primary');
+  const latestFinal = finals[0];
+  return [
+    section('Upload reviewed copy & finalize', latestFinal ? 'latest: ' + latestFinal.filename : 'in review',
+      h('p', {class: 'lead', text: 'Upload the Word-reviewed copy to check open revisions, then finalize to accept remaining tracked changes and strip comments into a clean document.'}),
+      h('div', {class: 'actions'}, uploadBtn),
+      lastReviewedState?.warning ? note(lastReviewedState.warning, 'warn') : null,
+      lastReviewedState ? h('p', {class: 'help', style: 'margin-top:8px', text: 'Open in uploaded copy: ' + lastReviewedState.revisions.insertions + ' insertions · ' + lastReviewedState.revisions.deletions + ' deletions · ' + lastReviewedState.revisions.comments + ' comments'}) : null,
+      h('div', {class: 'stack', style: 'margin-top:12px'},
+        h('label', {class: 'check', for: 'ex-confirm'}, confirmBox, 'Accept remaining tracked changes and remove all comments'),
+        unrelatedBox ? h('label', {class: 'check', for: 'ex-unrelated'}, unrelatedBox, 'I confirm this file is the reviewed copy even though it differs from the redline') : null,
+        h('div', {class: 'actions'}, finalizeBtn, latestFinal ? download(docRoute(doc) + '/existing/files/' + latestFinal.id, 'Download ' + latestFinal.filename) : null)),
+      status),
+    section('Document versions', plural(files.length, 'version'),
+      table(['Kind', 'Version', 'File', 'By', 'Date', ''], files.map(f => h('tr', {},
+        h('td', {}, h('span', {class: 'badge ' + (f.kind === 'final' ? 'ok' : f.kind === 'redline' ? 'ai' : ''), text: f.kind})),
+        h('td', {class: 'num', text: 'v' + f.version}),
+        h('td', {class: 'file-name', text: f.filename}),
+        h('td', {text: f.created_by}),
+        h('td', {class: 'num', text: when(f.created_at)}),
+        h('td', {}, download(docRoute(doc) + '/existing/files/' + f.id, 'Download', 'btn quiet')))), 'No review files yet.'))
+  ];
 }
 const MD_LINK = /\[([^\]]+)\]\(([^)]+)\)/g, AI_MARK = /^\*\*\[(Inferred|Suggested)[^\]]*\]\*\*\s*/;
 function cite(label) {

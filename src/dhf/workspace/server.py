@@ -681,6 +681,24 @@ def make_workspace_server(
                     return self.json(200, workspace.decide_findings(actor, doc, self.json_body()))
             if tail == "findings/replace" and self.command == "POST":
                 return self.json(201, workspace.add_manual_replace(actor, doc, self.json_body()))
+            if tail == "redline" and self.command == "POST":
+                return self.json(201, workspace.generate_existing_redline(actor, doc))
+            if tail == "reviewed" and self.command == "POST":
+                name = unquote(self.headers.get("X-Input-Filename", f"{doc}_reviewed.docx"))
+                raw = self.read_body("application/octet-stream", MAX_FILE_BYTES)
+                return self.json(201, workspace.upload_reviewed_copy(actor, doc, name, raw))
+            if tail == "finalize" and self.command == "POST":
+                return self.json(201, workspace.finalize_existing(actor, doc, self.json_body()))
+            file_match = re.fullmatch(rf"files/({CID})", tail)
+            if file_match and self.command == "GET":
+                filename, body = workspace.download_existing_file(actor, doc, file_match[1])
+                safe = re.sub(r"[^A-Za-z0-9._-]", "_", filename)
+                return self.reply(
+                    200,
+                    body,
+                    DOWNLOADS[".docx"],
+                    {"Content-Disposition": f'attachment; filename="{safe}"'},
+                )
             raise WorkspaceError(404, "Review route not found.")
 
     server = LocalServer(("127.0.0.1", port), Handler)

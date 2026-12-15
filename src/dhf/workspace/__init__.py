@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import tarfile
+import tempfile
 import threading
 from collections import Counter
 from collections.abc import Iterator
@@ -30,6 +31,13 @@ from dhf.llm import LLM, canonical
 from dhf.models.evidence import validate_graph
 from dhf.render import paragraph_diff, render_docx
 from dhf.render.explorer import evidence_findings
+from dhf.render.redline_docx import (
+    DEFAULT_AUTHOR,
+    accept_all,
+    generate_redline,
+    inspect_revisions,
+)
+from dhf.render.redline_docx import preview as docx_preview
 from dhf.review import (
     author_section,
     claim_key,
@@ -2283,6 +2291,248 @@ class Workspace:
                 (self.project_id, doc, target["id"], fid),
             ).fetchone()
         return self.finding_row(saved)
+
+    def generate_existing_redline(self, actor: str, doc: str) -> dict:
+        """Apply approved findings to an encrypted copy using a temporary directory only."""
+        self.require_member(actor)
+        self.document(doc)
+        with self.database() as db:
+            target = self.existing_target(db, doc)
+            if target is None:
+                raise WorkspaceError(404, "Upload an existing Word document first.")
+            approved_rows = db.execute(
+                """SELECT finding FROM review_findings
+                   WHERE project_id=? AND document_type=? AND original_id=? AND status='approved'
+                   ORDER BY id""",
+                (self.project_id, doc, target["id"]),
+            ).fetchall()
+            ver = (
+                db.execute(
+                    """SELECT coalesce(max(version), 0) FROM original_documents
+                       WHERE project_id=? AND document_type=? AND kind='redline'""",
+                    (self.project_id, doc),
+                ).fetchone()[0]
+                + 1
+            )
+        if not approved_rows:
+            raise WorkspaceError(422, "Approve at least one finding before generating a redline.")
+        approved = [json.loads(r["finding"]) for r in approved_rows]
+        raw = self.decrypt_original(target)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.docx"
+            out = Path(tmp) / "redline.docx"
+            src.write_bytes(raw)
+            stats = generate_redline(src, out, approved, author=DEFAULT_AUTHOR)
+            prev = docx_preview(out)
+            out_bytes = out.read_bytes()
+        fid = uuid4().hex
+        filename = f"{doc}_redline_v{ver}.docx"
+        digest = hashlib.sha256(out_bytes).hexdigest()
+        encrypted = self.cipher().encrypt(out_bytes)
+        at = now()
+        with self.database() as db:
+            db.execute(
+                """INSERT INTO original_documents (
+                       project_id, id, document_type, kind, version, filename, digest,
+                       encrypted, created_by, created_at
+                   ) VALUES (?,?,?,'redline',?,?,?,?,?,?)""",
+                (self.project_id, fid, doc, ver, filename, digest, encrypted, actor, at),
+            )
+        self.log_event(
+            doc,
+            "redline",
+            ver,
+            actor,
+            {"file_id": fid, "filename": filename, **stats},
+            at=at,
+        )
+        return {
+            "file_id": fid,
+            "version": ver,
+            "filename": filename,
+            "stats": stats,
+            "preview": prev,
+        }
+
+    def download_existing_file(self, actor: str, doc: str, file_id: str) -> tuple[str, bytes]:
+        self.require_member(actor)
+        self.document(doc)
+        with self.database() as db:
+            row = db.execute(
+                """SELECT filename, encrypted FROM original_documents
+                   WHERE project_id=? AND document_type=? AND id=?""",
+                (self.project_id, doc, file_id),
+            ).fetchone()
+        if row is None:
+            raise WorkspaceError(404, "Review document file not found.")
+        return row["filename"], self.decrypt_original(row)
+
+    def _matches_expected(self, raw: bytes, expected_row: sqlite3.Row | None) -> bool:
+        if expected_row is None:
+            return True
+        if hashlib.sha256(raw).hexdigest() == expected_row["digest"]:
+            return True
+        from io import BytesIO
+
+        from dhf.ingest.documents import docx_blocks
+
+        try:
+            up_blocks, _ = docx_blocks(BytesIO(raw))
+            exp_blocks, _ = docx_blocks(BytesIO(self.decrypt_original(expected_row)))
+        except Exception:
+            return False
+        up_heads = {b["text"].strip().lower() for b in up_blocks if b.get("kind") == "heading"}
+        exp_heads = {b["text"].strip().lower() for b in exp_blocks if b.get("kind") == "heading"}
+        if up_heads and exp_heads and (up_heads & exp_heads):
+            return True
+        up_paras = {
+            b["text"].strip() for b in up_blocks if b.get("kind") == "para" and b.get("text")
+        }
+        exp_paras = {
+            b["text"].strip() for b in exp_blocks if b.get("kind") == "para" and b.get("text")
+        }
+        return bool(up_paras & exp_paras)
+
+    def upload_reviewed_copy(self, actor: str, doc: str, filename: str, raw: bytes) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        name = Path(filename or f"{doc}_reviewed.docx").name
+        if Path(name).suffix.lower() != ".docx" or not raw:
+            raise WorkspaceError(400, "Upload a valid Word (.docx) reviewed copy.")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reviewed.docx"
+            path.write_bytes(raw)
+            try:
+                revisions = inspect_revisions(path)
+                prev = docx_preview(path)
+            except Exception:
+                raise WorkspaceError(400, "Could not read that Word (.docx) file.") from None
+        with self.database() as db:
+            latest_redline = db.execute(
+                """SELECT * FROM original_documents
+                   WHERE project_id=? AND document_type=? AND kind='redline'
+                   ORDER BY version DESC, created_at DESC LIMIT 1""",
+                (self.project_id, doc),
+            ).fetchone()
+            ver = (
+                db.execute(
+                    """SELECT coalesce(max(version), 0) FROM original_documents
+                       WHERE project_id=? AND document_type=? AND kind='reviewed'""",
+                    (self.project_id, doc),
+                ).fetchone()[0]
+                + 1
+            )
+        unrelated = not self._matches_expected(raw, latest_redline)
+        warning = (
+            "This file does not appear to match the redline copy produced for this document."
+            if unrelated
+            else None
+        )
+        fid = uuid4().hex
+        digest = hashlib.sha256(raw).hexdigest()
+        encrypted = self.cipher().encrypt(raw)
+        at = now()
+        with self.database() as db:
+            db.execute(
+                """INSERT INTO original_documents (
+                       project_id, id, document_type, kind, version, filename, digest,
+                       encrypted, created_by, created_at
+                   ) VALUES (?,?,?,'reviewed',?,?,?,?,?,?)""",
+                (self.project_id, fid, doc, ver, name, digest, encrypted, actor, at),
+            )
+        self.log_event(
+            doc,
+            "reviewed_upload",
+            ver,
+            actor,
+            {"file_id": fid, "filename": name, "revisions": revisions, "unrelated": unrelated},
+            at=at,
+        )
+        return {
+            "file_id": fid,
+            "version": ver,
+            "filename": name,
+            "revisions": revisions,
+            "unrelated": unrelated,
+            "warning": warning,
+            "preview": prev,
+        }
+
+    def finalize_existing(self, actor: str, doc: str, body: dict) -> dict:
+        self.require_member(actor)
+        self.document(doc)
+        if body.get("confirm") is not True:
+            raise WorkspaceError(422, "Confirm finalization before accepting remaining revisions.")
+        with self.database() as db:
+            reviewed = db.execute(
+                """SELECT * FROM original_documents
+                   WHERE project_id=? AND document_type=? AND kind='reviewed'
+                   ORDER BY version DESC, created_at DESC LIMIT 1""",
+                (self.project_id, doc),
+            ).fetchone()
+            redline = db.execute(
+                """SELECT * FROM original_documents
+                   WHERE project_id=? AND document_type=? AND kind='redline'
+                   ORDER BY version DESC, created_at DESC LIMIT 1""",
+                (self.project_id, doc),
+            ).fetchone()
+            ver = (
+                db.execute(
+                    """SELECT coalesce(max(version), 0) FROM original_documents
+                       WHERE project_id=? AND document_type=? AND kind='final'""",
+                    (self.project_id, doc),
+                ).fetchone()[0]
+                + 1
+            )
+        source = reviewed or redline
+        if source is None:
+            raise WorkspaceError(404, "Generate a redline or upload a reviewed copy first.")
+        raw = self.decrypt_original(source)
+        if (
+            reviewed is not None
+            and redline is not None
+            and not self._matches_expected(raw, redline)
+        ):
+            if body.get("confirm_unrelated") is not True:
+                raise WorkspaceError(
+                    409,
+                    "The uploaded reviewed copy does not match the redline copy. "
+                    "Confirm explicitly to finalize this file anyway.",
+                )
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.docx"
+            out = Path(tmp) / "final.docx"
+            src.write_bytes(raw)
+            done = accept_all(src, out)
+            final_bytes = out.read_bytes()
+        fid = uuid4().hex
+        filename = f"{doc}_FINAL_v{ver}.docx"
+        digest = hashlib.sha256(final_bytes).hexdigest()
+        encrypted = self.cipher().encrypt(final_bytes)
+        at = now()
+        with self.database() as db:
+            db.execute(
+                """INSERT INTO original_documents (
+                       project_id, id, document_type, kind, version, filename, digest,
+                       encrypted, created_by, created_at
+                   ) VALUES (?,?,?,'final',?,?,?,?,?,?)""",
+                (self.project_id, fid, doc, ver, filename, digest, encrypted, actor, at),
+            )
+        self.log_event(
+            doc,
+            "finalized",
+            ver,
+            actor,
+            {"file_id": fid, "filename": filename, "accepted": done["accepted"]},
+            at=at,
+        )
+        return {
+            "file_id": fid,
+            "version": ver,
+            "filename": filename,
+            "accepted": done["accepted"],
+            "revisions": done["after"],
+        }
 
     def project_graph(self, actor: str) -> dict:
         return merged_graph([self.graph(actor, doc) for doc in DOC_TYPES])

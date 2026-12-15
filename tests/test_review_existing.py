@@ -165,3 +165,49 @@ def test_needs_clarification_creates_question(review_ws) -> None:
     q04 = [q for q in qs if q["rule"] == "Q04"]
     assert len(q04) == 1
     assert target_id in q04[0]["text"] and q04[0]["document"] == "sad"
+
+
+def test_no_plaintext_left_on_disk(review_ws) -> None:
+    ws, _ = review_ws
+    marker = "KESTREL-REDLINE-SECRET-MARKER-5555"
+    ws.upload(
+        "owner", "sad", "existing_sad", "kestrel_sad.docx", make_sad_docx(secret_marker=marker)
+    )
+    orig_id = ws.existing_state("owner", "sad")["originals"][0]["id"]
+    ws.select_existing("owner", "sad", orig_id)
+    findings = ws.existing_findings("owner", "sad")["findings"]
+    ws.decide_findings(
+        "owner",
+        "sad",
+        {"ids": [findings[0]["id"]], "status": "approved", "rationale": "Include missing section."},
+    )
+    redline = ws.generate_existing_redline("owner", "sad")
+    assert redline["version"] == 1 and redline["stats"]["placed"] == 1
+    fname, downloaded = ws.download_existing_file("owner", "sad", redline["file_id"])
+    assert fname.endswith(".docx") and downloaded[:2] == b"PK"
+    # Upload an unrelated document and confirm finalize refuses without explicit unrelated confirm.
+    unrelated = Document()
+    unrelated.add_heading("Completely Unrelated Spec", level=1)
+    unrelated.add_paragraph("Nothing in common with Kestrel.")
+    ubuf = BytesIO()
+    unrelated.save(ubuf)
+    uploaded_bad = ws.upload_reviewed_copy("owner", "sad", "other.docx", ubuf.getvalue())
+    assert uploaded_bad["unrelated"] is True
+    with pytest.raises(WorkspaceError, match="does not match"):
+        ws.finalize_existing("owner", "sad", {"confirm": True})
+    # Now upload the actual redline copy as reviewed and finalize cleanly.
+    uploaded_ok = ws.upload_reviewed_copy("owner", "sad", "kestrel_reviewed.docx", downloaded)
+    assert uploaded_ok["unrelated"] is False and uploaded_ok["revisions"]["insertions"] > 0
+    finalized = ws.finalize_existing("owner", "sad", {"confirm": True})
+    assert finalized["filename"] == "sad_FINAL_v1.docx"
+    assert finalized["revisions"]["insertions"] == 0
+    assert finalized["revisions"]["deletions"] == 0
+    assert finalized["revisions"]["comments"] == 0
+    # Verify zero plaintext .docx or marker bytes remain anywhere under the workspace root.
+    for path in ws.root.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert path.suffix != ".docx"
+            if path.name != "workspace.sqlite":
+                assert marker.encode() not in data
+            assert downloaded[:64] not in data

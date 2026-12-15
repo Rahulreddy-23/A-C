@@ -456,6 +456,40 @@ def test_redline_preview_shows_tracked_paragraphs(tmp_path, monkeypatch) -> None
         workspace.redline("stranger", "sstr")
 
 
+def test_redline_route_over_http(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", "q3Xbm2v0hQyGq3qg1nGZK2m9oXbVh3o0cXwY3bXr1kE=")
+    monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path / "llm"))
+    graph = ingest_fixtures()
+    for item in graph["artifacts"]:
+        item["attributes"]["synthetic"] = True
+    monkeypatch.setattr(Workspace, "evidence_graph", lambda self, actor, doc: graph)
+    server, links = make_workspace_server(tmp_path / "design", "design", "owner", [], port=0)
+    background = threading.Thread(target=server.serve_forever, daemon=True)
+    background.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        with client_for(base) as client:
+            login(client, links["owner"])
+            client.post(f"{API}/details", json={"name": "Kestrel", "release": "1.1"})
+            assert client.get(f"{API}/documents/sad/redline").status_code == 404
+            assert client.post(f"{API}/documents/sad/draft").status_code == 202
+            assert wait_for_draft(client, "sad")["job"]["state"] == "done"
+            first = client.get(f"{API}/documents/sad/redline")
+            assert first.status_code == 200
+            body = first.json()
+            assert body["version"] == 1 and body["has_base"] is False and body["items"]
+            client.post(f"{API}/details", json={"name": "Kestrel", "release": "1.2"})
+            assert client.post(f"{API}/documents/sad/draft").status_code == 202
+            assert wait_for_draft(client, "sad")["job"]["state"] == "done"
+            second = client.get(f"{API}/documents/sad/redline")
+            assert second.status_code == 200 and second.json()["version"] == 2
+            assert second.json()["has_base"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        background.join()
+
+
 def test_rtm_cells_never_run_as_spreadsheet_formulas() -> None:
     assert cell_text("=HYPERLINK(1)") == "'=HYPERLINK(1)"
     assert cell_text("@SUM(A1)") == "'@SUM(A1)"

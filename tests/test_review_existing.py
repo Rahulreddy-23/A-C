@@ -211,3 +211,11 @@ def test_no_plaintext_left_on_disk(review_ws) -> None:
             if path.name != "workspace.sqlite":
                 assert marker.encode() not in data
             assert downloaded[:64] not in data
+
+
+def test_deleting_existing_upload_removes_encrypted_original(review_ws) -> None:
+    ws, _ = review_ws
+    uploaded = ws.upload("owner", "sad", "existing_sad", "removable_sad.docx", make_sad_docx())
+    assert len(ws.existing_state("owner", "sad")["originals"]) == 1
+    ws.delete_upload("owner", "sad", uploaded["id"])
+    assert ws.existing_state("owner", "sad")["originals"] == []

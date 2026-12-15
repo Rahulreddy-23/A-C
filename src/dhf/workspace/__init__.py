@@ -978,12 +978,46 @@ class Workspace:
         self.require_member(actor)
         self.document(doc)
         with self.database() as db:
-            cursor = db.execute(
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT role, filename FROM input_uploads
+                   WHERE project_id=? AND document_type=? AND id=?""",
+                (self.project_id, doc, file_id),
+            ).fetchone()
+            if existing is None:
+                raise WorkspaceError(404, "Input file not found.")
+            db.execute(
                 "DELETE FROM input_uploads WHERE project_id=? AND document_type=? AND id=?",
                 (self.project_id, doc, file_id),
             )
-            if not cursor.rowcount:
-                raise WorkspaceError(404, "Input file not found.")
+            if existing["role"] == f"existing_{doc}":
+                still = db.execute(
+                    """SELECT 1 FROM input_uploads
+                       WHERE project_id=? AND document_type=? AND role=? AND filename=?""",
+                    (self.project_id, doc, existing["role"], existing["filename"]),
+                ).fetchone()
+                if still is None:
+                    gone_ids = [
+                        r["id"]
+                        for r in db.execute(
+                            """SELECT id FROM original_documents
+                               WHERE project_id=? AND document_type=? AND kind='original'
+                               AND filename=?""",
+                            (self.project_id, doc, existing["filename"]),
+                        ).fetchall()
+                    ]
+                    db.execute(
+                        """DELETE FROM original_documents
+                           WHERE project_id=? AND document_type=? AND kind='original'
+                           AND filename=?""",
+                        (self.project_id, doc, existing["filename"]),
+                    )
+                    for gid in gone_ids:
+                        db.execute(
+                            """DELETE FROM review_targets
+                               WHERE project_id=? AND document_type=? AND original_id=?""",
+                            (self.project_id, doc, gid),
+                        )
 
     def read_inputs(
         self, db: sqlite3.Connection, doc: str

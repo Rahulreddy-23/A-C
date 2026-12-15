@@ -213,7 +213,11 @@ class Redliner:
             seen = set(candidates)
             candidates.extend(p for p in all_paras if p not in seen)
         for p in candidates:
-            runs = [r for r in p.iter(qn("w:r")) if not _inside(r, qn("w:del"), p)]
+            runs = [
+                r
+                for r in p.iter(qn("w:r"))
+                if not _inside(r, qn("w:del"), p) and (not split or not _inside(r, qn("w:ins"), p))
+            ]
             texts = ["".join(t.text or "" for t in r.findall(qn("w:t"))) for r in runs]
             joined = "".join(texts)
             pos = joined.find(needle)

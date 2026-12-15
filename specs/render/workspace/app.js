@@ -760,7 +760,14 @@ function existingFinalizeView(doc, files, redlines, reviewed, finals) {
       const done = await api(docRoute(doc) + '/existing/finalize', send('POST', {confirm: true, confirm_unrelated: Boolean(unrelatedBox?.checked)}));
       flash = {text: 'Finalized ' + done.filename + ' (' + done.accepted + ' revisions accepted; 0 remaining).', tone: 'ok'};
       render(false);
-    }, error => say(status, error.message, 'error'));
+    }, error => {
+      if (error.status === 409) {
+        lastReviewedState = {...(lastReviewedState || {revisions: {insertions: 0, deletions: 0, comments: 0}}), unrelated: true, warning: error.message};
+        render(false);
+        return;
+      }
+      say(status, error.message, 'error');
+    });
   }, 'primary');
   const latestFinal = finals[0];
   return [

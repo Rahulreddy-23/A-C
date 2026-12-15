@@ -153,7 +153,7 @@ def test_answer_becomes_cited_evidence() -> None:
         "rule": None,
         "text": "Which limit applies?",
         "answer": "The 999 mL/h limit in PRD 4.2.",
-        "answered_by": "rahul",
+        "answered_by": "reviewer",
         "answered_at": "2026-12-15T10:00:00+00:00",
     }
     ans = validate_graph({"artifacts": [answer_artifact(asked)], "links": []})["artifacts"][0]

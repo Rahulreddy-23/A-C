@@ -238,7 +238,7 @@ def reduce_synthesis(model_pack: dict, source_pack: dict, budget: int) -> tuple[
     priority = [
         a
         for a in model_pack["evidence"]
-        if sources[a["id"]]["type"] == "defect"
+        if sources[a["id"]]["type"] in ("defect", "review")
         or (
             sources[a["id"]]["type"] == "test_result"
             and sources[a["id"]]["attributes"].get("outcome") in ("Failed", "Blocked")

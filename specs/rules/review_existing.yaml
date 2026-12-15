@@ -7,26 +7,29 @@ placeholders:
   action: comment
   comment: "Placeholder '{token}' remains in this document. Replace it with confirmed content."
 
+# Rule findings never insert template prose: they comment, and the AI review (ADR-055)
+# proposes real wording from the evidence.
 missing_section:
   severity: major
   category: missing_section
-  action: insert_section
-  proposed_text: "Add documented content for {title} referencing the applicable project evidence."
+  action: comment
+  proposed_text: ""
   comment: "Template section '{title}' ({section_id}) is absent from this document."
 
 missing_requirement:
   severity: major
   category: requirement_coverage
-  action: insert_paragraph
-  proposed_text: "{id} ({title}): Document how this design addresses {id}."
-  comment: "Requirement {id} ({title}) is not referenced in this document."
+  action: comment
+  proposed_text: ""
+  comment: "{count} requirement(s) are not referenced in this document: {ids}. Confirm which apply here; the AI review proposes wording for those that do."
+  listed: 15
 
 partial_requirement:
   severity: minor
   category: requirement_coverage
   action: comment
   proposed_text: ""
-  comment: "Requirement {id} ({title}) appears only partially covered; confirm full traceability."
+  comment: "{count} requirement(s) appear only partially covered (words match, ID not cited): {ids}. Confirm full traceability."
 
 unknown_id:
   severity: major
@@ -38,8 +41,8 @@ unknown_id:
 missing_component:
   severity: major
   category: missing_component
-  action: insert_paragraph
-  proposed_text: "{id} ({title}): Document component responsibility, interfaces and allocated requirements."
+  action: comment
+  proposed_text: ""
   comment: "Component {id} ({title}) exists in evidence but is not named in this document."
 
 missing_code_file:
@@ -62,3 +65,8 @@ manual_replace:
   category: manual_edit
   action: replace
   comment: "Manual replacement requested: '{find}' → '{replace}'."
+
+# AI review (ADR-055): sections it neither reviews nor uses as evidence. Their content is
+# document administration (who released which version when), not design to check.
+ai_review:
+  skip_sections: '(?i)\b(?:version|revision|change|document|release)\s+(?:history|record|log)\b|\bapprovals?\b|\bsignatures?\b|\btable of contents\b|^contents$'

@@ -116,7 +116,7 @@ def load_prompt(reference: str) -> dict:
     if (
         meta["id"] != id
         or str(meta["version"]) != version
-        or meta["output_schema"] not in ("claims.v1", "claims.v2", "support.v1")
+        or meta["output_schema"] not in ("claims.v1", "claims.v2", "support.v1", "edits.v1")
     ):
         raise ValueError("Prompt contract mismatch")
     return {**meta, "body": body.strip(), "sha256": sha(raw)}

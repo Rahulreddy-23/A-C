@@ -1,0 +1,36 @@
+{
+  "$defs": {
+    "Edit": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {"enum": ["replace", "insert_after", "comment"], "title": "Action", "type": "string"},
+        "find": {"title": "Find", "type": "string"},
+        "text": {"title": "Text", "type": "string"},
+        "reason": {"title": "Reason", "type": "string"},
+        "category": {
+          "enum": ["contradiction", "missing_requirement", "incomplete", "ambiguity", "consistency", "terminology"],
+          "title": "Category",
+          "type": "string"
+        },
+        "severity": {"enum": ["major", "minor"], "title": "Severity", "type": "string"},
+        "kind": {"enum": ["sourced", "inferred", "suggested"], "title": "Kind", "type": "string"},
+        "citations": {"items": {"type": "string"}, "title": "Citations", "type": "array"},
+        "confidence": {
+          "anyOf": [{"maximum": 1, "minimum": 0, "type": "number"}, {"type": "null"}],
+          "default": null,
+          "title": "Confidence"
+        }
+      },
+      "required": ["action", "find", "text", "reason", "category", "severity", "kind", "citations"],
+      "title": "Edit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "edits": {"items": {"$ref": "#/$defs/Edit"}, "title": "Edits", "type": "array"}
+  },
+  "required": ["edits"],
+  "title": "Edits",
+  "type": "object"
+}

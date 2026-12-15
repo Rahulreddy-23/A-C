@@ -45,6 +45,7 @@ from dhf.review import (
     resolve_suggestion,
     review_validation,
 )
+from dhf.review.ai import as_finding, review_document
 from dhf.review.existing import (
     document_findings,
     requirement_coverage,
@@ -1563,6 +1564,9 @@ class Workspace:
                     n = len(detail.get("ids", []))
                     st = detail.get("status", "decided")
                     summary = f"Marked {n} {label} finding(s) {st}"
+                elif kind == "ai_review":
+                    n = detail.get("proposed", 0)
+                    summary = f"AI reviewed {label}: {n} edit(s) proposed"
                 elif kind == "redline":
                     summary = f"Generated {label} tracked-change copy v{ver or 1}"
                 elif kind == "reviewed_upload":
@@ -2216,7 +2220,29 @@ class Workspace:
             "rationale": row["rationale"],
         }
 
-    def existing_findings(self, actor: str, doc: str, refresh: bool = False) -> dict:
+    def review_graph(self, actor: str, doc: str) -> dict:
+        """Evidence for reviewing the existing document: everything except that document,
+        which would otherwise be cited as evidence for itself."""
+        graph = self.graph(actor, doc)
+        own = {
+            a["id"]
+            for a in graph["artifacts"]
+            if a["attributes"].get("input_role") == f"existing_{doc}"
+        }
+        return {
+            **graph,
+            "artifacts": [a for a in graph["artifacts"] if a["id"] not in own],
+            "links": [
+                link
+                for link in graph.get("links", [])
+                if link["src"] not in own and link["dst"] not in own
+            ],
+        }
+
+    def existing_findings(self, actor: str, doc: str) -> dict:
+        """Rule findings recomputed against the current evidence. A decision stays with a
+        finding whose content is unchanged; undecided findings the evidence no longer
+        produces are dropped. AI (AI-) and manual (F-M) findings are left alone."""
         self.require_member(actor)
         self.document(doc)
         with self.database() as db:
@@ -2225,40 +2251,51 @@ class Workspace:
             raise WorkspaceError(404, "Upload an existing Word document first.")
         blocks = self.original_blocks(doc, target)
         doc_outline = document_outline(blocks)
-        graph = self.graph(actor, doc)
+        graph = self.review_graph(actor, doc)
         cov = requirement_coverage(blocks, graph)
+        spec, rules = load_spec(doc), review_rules()
+        computed = document_findings(doc, doc_outline, blocks, spec, graph, rules)
+
+        def content(finding: dict) -> str:
+            return canonical({k: v for k, v in finding.items() if k != "id"})
+
+        scope = (self.project_id, doc, target["id"])
         with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            held_rows = db.execute(
+                """SELECT * FROM review_findings WHERE project_id=? AND document_type=?
+                   AND original_id=? AND id LIKE 'F-%' AND id NOT LIKE 'F-M%'""",
+                scope,
+            ).fetchall()
+            wanted = {content(item) for item in computed}
+            kept = {}
+            for row in held_rows:
+                held = content(json.loads(row["finding"]))
+                if row["status"] == "proposed" and held not in wanted:
+                    db.execute(
+                        """DELETE FROM review_findings WHERE project_id=? AND document_type=?
+                           AND original_id=? AND id=?""",
+                        (*scope, row["id"]),
+                    )
+                else:
+                    kept[held] = int(row["id"][2:])
+            number = max(kept.values(), default=0)
+            for item in computed:
+                if content(item) in kept:
+                    continue
+                number += 1
+                item["id"] = f"F-{number:03d}"
+                db.execute(
+                    """INSERT INTO review_findings (
+                           project_id, document_type, original_id, id, finding, status
+                       ) VALUES (?,?,?,?,?,'proposed')""",
+                    (*scope, item["id"], canonical(item)),
+                )
             existing = db.execute(
                 """SELECT * FROM review_findings
                    WHERE project_id=? AND document_type=? AND original_id=? ORDER BY id""",
-                (self.project_id, doc, target["id"]),
+                scope,
             ).fetchall()
-        if not existing or refresh:
-            spec = load_spec(doc)
-            computed = document_findings(doc, doc_outline, blocks, spec, graph, review_rules())
-            with self.database() as db:
-                db.execute("BEGIN IMMEDIATE")
-                held = {
-                    r["id"]: r
-                    for r in db.execute(
-                        """SELECT * FROM review_findings
-                           WHERE project_id=? AND document_type=? AND original_id=?""",
-                        (self.project_id, doc, target["id"]),
-                    ).fetchall()
-                }
-                for item in computed:
-                    if item["id"] not in held:
-                        db.execute(
-                            """INSERT INTO review_findings (
-                                   project_id, document_type, original_id, id, finding, status
-                               ) VALUES (?,?,?,?,?,'proposed')""",
-                            (self.project_id, doc, target["id"], item["id"], canonical(item)),
-                        )
-                existing = db.execute(
-                    """SELECT * FROM review_findings
-                       WHERE project_id=? AND document_type=? AND original_id=? ORDER BY id""",
-                    (self.project_id, doc, target["id"]),
-                ).fetchall()
         return {
             "original_id": target["id"],
             "filename": target["filename"],
@@ -2359,6 +2396,62 @@ class Workspace:
                 (self.project_id, doc, target["id"], fid),
             ).fetchone()
         return self.finding_row(saved)
+
+    def ai_review(self, actor: str, doc: str, llm: LLM) -> dict:
+        """Run the AI over the existing document (ADR-055). Its checked edits replace the
+        previous run's undecided AI findings; decided ones stay."""
+        self.require_member(actor)
+        profile = self.document(doc)
+        with self.database() as db:
+            target = self.existing_target(db, doc)
+        if target is None:
+            raise WorkspaceError(404, "Upload an existing Word document first.")
+        self.existing_findings(actor, doc)  # rule findings first, so AI IDs follow them
+        blocks = self.original_blocks(doc, target)
+        graph = self.review_graph(actor, doc)
+        result = review_document(
+            doc,
+            profile["title"],
+            blocks,
+            graph,
+            llm,
+            max_calls=int(setting("DHF_REVIEW_MAX_CALLS", "8")),
+            part_chars=int(setting("DHF_REVIEW_PART_CHARS", "14000")),
+        )
+        at = now()
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """DELETE FROM review_findings WHERE project_id=? AND document_type=?
+                   AND original_id=? AND id LIKE 'AI-%' AND status='proposed'""",
+                (self.project_id, doc, target["id"]),
+            )
+            used = [
+                int(r["id"][3:])
+                for r in db.execute(
+                    """SELECT id FROM review_findings WHERE project_id=? AND document_type=?
+                       AND original_id=? AND id LIKE 'AI-%'""",
+                    (self.project_id, doc, target["id"]),
+                )
+            ]
+            start = max(used, default=0)
+            for number, edit in enumerate(result["edits"], start=start + 1):
+                db.execute(
+                    """INSERT INTO review_findings (
+                           project_id, document_type, original_id, id, finding, status
+                       ) VALUES (?,?,?,?,?,'proposed')""",
+                    (
+                        self.project_id,
+                        doc,
+                        target["id"],
+                        f"AI-{number:03d}",
+                        canonical(as_finding(edit, f"AI-{number:03d}", result["model"])),
+                    ),
+                )
+        summary = {k: v for k, v in result.items() if k != "edits"}
+        summary["proposed"] = len(result["edits"])
+        self.log_event(doc, "ai_review", None, actor, summary, at=at)
+        return {**summary, "at": at}
 
     def generate_existing_redline(self, actor: str, doc: str) -> dict:
         """Apply approved findings to an encrypted copy using a temporary directory only."""

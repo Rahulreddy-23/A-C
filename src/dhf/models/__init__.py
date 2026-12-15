@@ -50,8 +50,40 @@ class SupportChecks(BaseModel):
     results: list[SupportVerdict]
 
 
+class Edit(BaseModel):
+    """One AI-proposed change to an existing document, quoting the text it applies to."""
+
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["replace", "insert_after", "comment"]
+    find: str
+    text: str
+    reason: str
+    category: Literal[
+        "contradiction",
+        "missing_requirement",
+        "incomplete",
+        "ambiguity",
+        "consistency",
+        "terminology",
+    ]
+    severity: Literal["major", "minor"]
+    kind: Literal["sourced", "inferred", "suggested"]
+    citations: list[str]
+    confidence: float | None = Field(default=None, ge=0, le=1)
+
+
+class Edits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    edits: list[Edit]
+
+
 def output_model(schema_id: str) -> type[BaseModel]:
-    return {"claims.v1": Claims, "claims.v2": ClaimsV2, "support.v1": SupportChecks}[schema_id]
+    return {
+        "claims.v1": Claims,
+        "claims.v2": ClaimsV2,
+        "support.v1": SupportChecks,
+        "edits.v1": Edits,
+    }[schema_id]
 
 
 def strict_claims_schema() -> dict:

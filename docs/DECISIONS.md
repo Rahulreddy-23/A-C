@@ -464,3 +464,20 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - Answers and review decisions never write to Azure DevOps or GitHub.
   - Review mode requires `APP_ENCRYPTION_KEY` to store and process encrypted `.docx` originals.
   - `lxml` (already installed via `python-docx`) is used directly in `src/dhf/render/redline_docx.py` for OOXML revision inspection and acceptance.
+
+
+## ADR-055 — AI review of existing documents replaces drafting in the workspace (2026-12-15)
+
+- **Context:** Owners review existing Word documents; they do not want the workspace to write drafts. ADR-054's review mode found gaps only by rule, and its "missing requirement" and "missing section" findings inserted template prose ("Document how this design addresses …") into the copy, often under the revision history. A Test connection could pass while the fetch failed, because the fetch also read ADO Git from a leftover `ADO_DEVICE_REPO` with a PAT that has no Code scope.
+- **Decision:**
+  - **Existing documents only in the UI.** The "Write a draft | Review an existing document" switch is gone; every document page is the review flow (Inputs → Requirements → AI review → Redline → Finalize). The draft API and CLI stay for tests and scripted use.
+  - **AI review (`review.edits@1`, `edits.v1`, `src/dhf/review/ai.py`).** The document is split into parts (`DHF_REVIEW_PART_CHARS`, default 14000); each part goes to the model with the evidence that shares its words, at most `DHF_REVIEW_MAX_CALLS` calls (default 8). The model returns edits that quote the document (`replace`, `insert_after`, `comment`) with category, severity, kind, citations and confidence. Code keeps an edit only if its quote is at least 12 characters, occurs exactly once in the document, every citation is in the evidence it was sent, every ID it writes is in that evidence or the part, and every number it writes is in the quote's part or the cited evidence. `sourced` without a valid citation becomes `inferred`. Kept edits become `AI-NNN` findings; a rerun replaces only undecided AI findings.
+  - **Evidence never includes the reviewed document itself,** and administrative sections (version history, approvals, table of contents; pattern in `specs/rules/review_existing.yaml`) are neither reviewed nor used as evidence.
+  - **Rule findings comment only.** They never insert template prose. Coverage gaps are one summary comment per kind (missing, partial) listing the first 15 IDs. Rule findings are recomputed against current evidence on every load; a decision stays with a finding whose content is unchanged.
+  - **Default provider is GitHub Copilot** for the workspace (`DHF_PROVIDER` or the project's Settings choice overrides it). With the mock provider the AI review is refused with a message pointing to Settings, and rule checks still run. Sending company text still needs the recorded clearance and account fingerprint (`require_evidence_access`).
+  - **ADO fetch.** Workspace fetches never read ADO Git (code comes from GitHub). The workspace mapping reads `Specification` as a software requirement, and the document-facing ID field (for example a custom prefix-and-ID field) is detected from the fetched items, so document citations match ADO items.
+  - **Redline placement** compares quotes on the same whitespace-collapsed text that extraction produces (no-break and repeated spaces), and supports inserting a paragraph after a quoted sentence.
+- **Consequences:**
+  - The AI proposes; a person approves every edit before it reaches the copy, and every edit shows its quote, reason, kind, confidence and evidence.
+  - A long document beyond the call cap lists the parts not reached instead of silently stopping.
+  - Wrong or unplaceable model output is dropped with a reason, never forced into the document.

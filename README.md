@@ -75,11 +75,8 @@ uv run dhf serve --project-id my-project
 
    Then **Save connection** and **Test connection**.
 3. Open a document from the left menu, or from a cell on the Projects page. Select **Fetch requirements**, then **Add files** for its inputs (see [Document inputs](#document-inputs)).
-4. Select **Generate draft**. It uses the project's choice under **Settings → AI drafting**: **Offline rules** by default, which needs no keys. To draft with GitHub Copilot, save a Copilot token under **Inputs → GitHub**, select **Check Copilot** to see this month's Copilot requests, then choose **GitHub Copilot** in Settings.
-5. Under **Review**:
-   - decide the AI suggestions, one at a time or in bulk with one rationale
-   - write the sections only a person can write
-   - when the document is ready, record its eQMS approval reference
+4. Under **AI review**, select **Run AI review**. GitHub Copilot reads the document part by part next to the requirements that concern each part and proposes exact edits; rule checks add coverage and placeholder findings. Sign in with `gh auth login` (or save a Copilot token under **Inputs → GitHub**). To turn AI off, choose **Offline rules** under **Settings → AI review**.
+5. Approve, reject or mark each finding *Needs clarification*, one at a time or in bulk with one rationale. Then generate the tracked-change copy under **Redline** and finalize it (see [Review an existing document](#review-an-existing-document)).
 
 ### Update to the latest version
 
@@ -134,7 +131,7 @@ It opens on **Projects**: one row per project and one cell per document (SAD, SD
 | **Documents** | For SAD, SDD, SSTR, DRR and sFMEA, five steps: Inputs, Evidence, Draft, Review, Approve. Read what changed since the last version in the browser, or download Word with tracked changes. DRR collects inputs only for now. |
 | **Sources** | Every uploaded file, by document, with the secrets redacted from it. |
 | **Azure DevOps** | The project's read-only connection and PAT. |
-| **GitHub** | The Copilot token for AI drafting and the repository token for code, with their checks, expiry and GitHub's monthly Copilot allowance. Under **Repositories**, add `owner/name` and select **Read now**: code, docs, commits and merged pull requests become cited evidence at one pinned commit. GitHub is only read. |
+| **GitHub** | The Copilot token for AI review and the repository token for code, with their checks, expiry and GitHub's monthly Copilot allowance. Under **Repositories**, add `owner/name` and select **Read now**: code, docs, commits and merged pull requests become cited evidence at one pinned commit. GitHub is only read. |
 | **Traceability** | **Graph** shows one requirement, file or test and everything that traces to it, code included; select a card to see its source and why each link exists. Check coverage in a filterable RTM and gaps grouped by what is missing. Export the RTM as CSV. |
 | **Review** | Accept or reject AI suggestions one at a time or in bulk with one rationale, write the sections only people can write, see tracked changes, and record the eQMS approval. |
 | **Questions** | Answer rule-based and AI-asked questions (`Q01`–`Q05`, `claims.v2`). Answers become cited `ANS-<n>` evidence and **Apply answers** redrafts only their sections. |
@@ -185,11 +182,11 @@ When required human inputs are empty, a unit lacks a safety class, a requirement
 
 ### Review an existing document
 
-Each document page offers a mode switch: **Write a draft | Review an existing document**.
+Every document page is this review flow; the workspace does not write drafts.
 
 1. **Inputs:** Upload an existing `.docx` (`existing_<doc>`). The original bytes are stored encrypted at rest with `APP_ENCRYPTION_KEY`; the page displays its heading outline, table count and referenced IDs. Switching the target resets open findings.
 2. **Requirements:** Review or refresh the Azure DevOps snapshot and uploaded requirement files.
-3. **Gap review:** Inspect deterministic findings (missing template sections, requirement coverage Covered/Partial/Missing, unknown IDs, placeholders such as `TBD`/`TODO`, missing components/code files and SSTR totals). Approve, reject or mark findings *Needs clarification* (which creates a `Q04` question) in bulk with one rationale, or add manual find-and-replace edits.
+3. **AI review:** Select **Run AI review**. Copilot proposes edits that quote the document (replace, insert after, comment) with a reason, kind, confidence and the evidence it cites. Edits whose quote is not found exactly once, or that cite unknown IDs or numbers not in the evidence, are dropped with a reason. Version history and approval sections are skipped. Alongside them are deterministic findings (missing template sections, requirement coverage Covered/Partial/Missing, unknown IDs, placeholders such as `TBD`/`TODO`, missing components/code files and SSTR totals). Approve, reject or mark findings *Needs clarification* (which creates a `Q04` question) in bulk with one rationale, or add manual find-and-replace edits.
 4. **Redline:** Write approved findings into a tracked-change copy (`DHF Assistant (AI review)`, Track Changes enabled, Word comments citing finding and evidence), preview insertions/deletions in the browser and download the `.docx`.
 5. **Finalize:** Upload the Word-reviewed copy to inspect remaining open revisions and comments, then finalize with confirmation to accept remaining changes and strip comments into `<doc>_FINAL_v<N>.docx`. Nothing decrypted stays on disk outside a short-lived temporary directory.
 
@@ -207,7 +204,8 @@ Settings are read from `.env`, which git ignores and `dhf setup` creates. The de
 |---|---|
 | `APP_ENCRYPTION_KEY` | Encrypts saved PATs and GitHub tokens. `dhf setup` fills it in; keep it unchanged. |
 | `APP_ADO_MAPPING` | Optional custom Azure DevOps work-item mapping for the browser workspace. |
-| `DHF_PROVIDER` | The default AI provider for drafting (see [AI providers](#ai-providers)). A project's choice under **Settings → AI drafting** overrides it. |
+| `DHF_PROVIDER` | The default AI provider (see [AI providers](#ai-providers)); the workspace defaults to `copilot`. A project's choice under **Settings → AI review** overrides it. |
+| `DHF_REVIEW_MAX_CALLS`, `DHF_REVIEW_PART_CHARS` | AI review limits: Copilot calls per review (default 8) and characters per part (default 14000). |
 | `ADO_*`, `APP_ADO_PAT` | Command-line ingest only. The defaults point at the local Azure DevOps mock. |
 
 Enter Azure DevOps and GitHub credentials in the browser, never in `.env`. Other AI credentials go in `.env`.
@@ -250,7 +248,7 @@ The tool never merges PRs and never writes to ADO work items or source repositor
 
 ## AI providers
 
-Set `DHF_PROVIDER` in `.env` or choose a provider per command with `--provider`. The default is `mock`.
+Set `DHF_PROVIDER` in `.env` or choose a provider per command with `--provider`. The command line defaults to `mock`; the workspace defaults to `copilot`.
 
 | Provider | Use |
 |---|---|

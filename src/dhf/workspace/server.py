@@ -46,6 +46,8 @@ GITHUB_SIGN_IN = "Sign in with GitHub to open this workspace."
 ROUTE = re.compile(r"/api/projects/([a-zA-Z0-9_-]{1,64})(/[^?#]*)?")
 JSON_LIMIT = 96 * 1024
 CID = r"[0-9a-f]{32}"
+# The workspace reviews with AI unless a project or .env chooses Offline rules (mock).
+DEFAULT_PROVIDER = "copilot"
 DOWNLOADS = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".md": "text/markdown; charset=utf-8",
@@ -165,24 +167,26 @@ def make_workspace_server(
             )
         return rows
 
-    def start_draft(pid: str, workspace: Workspace, actor: str, doc: str, fresh: bool) -> dict:
-        workspace.document(doc)
-        provider = workspace.ai_provider() or setting("DHF_PROVIDER", "mock")
+    def provider_token(workspace: Workspace, actor: str) -> tuple[str, str | None]:
+        provider = workspace.ai_provider() or setting("DHF_PROVIDER", DEFAULT_PROVIDER)
         with lock:
             signed_in = tokens.get(actor)
         # The person's GitHub sign-in, else the project's visible Copilot token, else .env.
         # Decrypted before the lock is taken, so a bad key cannot leave drafting locked.
         token = signed_in or (workspace.github_token("copilot") if provider == "copilot" else None)
+        return provider, token
+
+    def start_job(key: tuple[str, str], provider: str, what: str, task) -> dict:
+        """One AI job at a time across the workspace; the page polls its state."""
         if not drafting.acquire(blocking=False):
-            raise WorkspaceError(409, "Another draft is being prepared. Try again when it ends.")
+            raise WorkspaceError(409, f"Another {what} is running. Try again when it ends.")
         job = {"state": "running", "provider": provider, "started_at": now()}
         with lock:
-            jobs[(pid, doc)] = job
+            jobs[key] = job
 
         def work() -> None:
             try:
-                result = workspace.draft(actor, doc, provider, fresh, token)
-                outcome = {"state": "done", "result": result}
+                outcome = {"state": "done", "result": task()}
             except WorkspaceError as error:
                 outcome = {"state": "failed", "error": str(error), "action": error.action}
             except ValidationError:
@@ -194,8 +198,8 @@ def make_workspace_server(
                 # Type and location only: an exception message could carry source text.
                 where = traceback.extract_tb(error.__traceback__)[-1]
                 place = f"{Path(where.filename).name}:{where.lineno}"
-                print(f"Drafting {doc} failed: {type(error).__name__} at {place}", file=sys.stderr)
-                outcome = {"state": "failed", "error": "Drafting failed. Check inputs and AI."}
+                print(f"{what} failed: {type(error).__name__} at {place}", file=sys.stderr)
+                outcome = {"state": "failed", "error": f"The {what} failed. Check inputs and AI."}
             finally:
                 drafting.release()
             with lock:
@@ -205,9 +209,33 @@ def make_workspace_server(
         with lock:
             return dict(job)
 
+    def start_draft(pid: str, workspace: Workspace, actor: str, doc: str, fresh: bool) -> dict:
+        workspace.document(doc)
+        provider, token = provider_token(workspace, actor)
+        return start_job(
+            (pid, doc),
+            provider,
+            "draft",
+            lambda: workspace.draft(actor, doc, provider, fresh, token),
+        )
+
+    def start_ai_review(pid: str, workspace: Workspace, actor: str, doc: str) -> dict:
+        workspace.document(doc)
+        provider, token = provider_token(workspace, actor)
+        if provider == "mock":
+            raise WorkspaceError(
+                422, "AI is off for this project. Choose GitHub Copilot in Settings.", "Settings"
+            )
+        return start_job(
+            (pid, doc + ":ai-review"),
+            provider,
+            "AI review",
+            lambda: workspace.ai_review(actor, doc, LLM(provider, github_token=token)),
+        )
+
     def ai_settings(workspace: Workspace, actor: str) -> dict:
         chosen = workspace.ai_provider()
-        provider = chosen or setting("DHF_PROVIDER", "mock")
+        provider = chosen or setting("DHF_PROVIDER", DEFAULT_PROVIDER)
         llm = LLM(provider)
         try:
             budget = llm.budget_status()
@@ -715,6 +743,13 @@ def make_workspace_server(
                     return self.json(200, workspace.existing_findings(actor, doc))
                 if self.command == "POST":
                     return self.json(200, workspace.decide_findings(actor, doc, self.json_body()))
+            if tail == "ai-review":
+                if self.command == "GET":
+                    with lock:
+                        job = dict(jobs.get((pid, doc + ":ai-review")) or {})
+                    return self.json(200, {"job": job})
+                if self.command == "POST":
+                    return self.json(202, {"job": start_ai_review(pid, workspace, actor, doc)})
             if tail == "findings/replace" and self.command == "POST":
                 return self.json(201, workspace.add_manual_replace(actor, doc, self.json_body()))
             if tail == "redline" and self.command == "POST":

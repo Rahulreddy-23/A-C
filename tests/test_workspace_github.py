@@ -283,6 +283,7 @@ def test_github_routes_never_return_the_token(server) -> None:
 
 def test_ai_provider_switch_and_token_precedence(server, monkeypatch) -> None:
     base, links, _ = server
+    monkeypatch.setenv("DHF_PROVIDER", "mock")  # the server default is Copilot
     seen = []
 
     def fake_draft(self, actor, doc, provider, fresh=False, github_token=None) -> dict:

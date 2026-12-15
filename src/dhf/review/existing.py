@@ -113,7 +113,6 @@ def document_findings(
     spec: dict,
     graph: dict,
     rules: dict,
-    llm: object | None = None,
 ) -> list[dict]:
     """Deterministic review findings for an existing Word document."""
     findings: list[dict] = []
@@ -144,7 +143,9 @@ def document_findings(
         findings.append(item)
 
     headings = doc_outline.get("headings", [])
-    last_heading = headings[-1]["text"] if headings else None
+    # Document-wide findings comment on the first heading, never inside the last section
+    # (usually the revision history).
+    start_heading = headings[0]["text"] if headings else None
     pairs = block_strings(blocks)
     full_text = "\n".join(text for _, text in pairs)
     full_lower = full_text.lower()
@@ -156,7 +157,7 @@ def document_findings(
         if not _heading_matches(sec["title"], headings):
             add(
                 "missing_section",
-                {"heading": last_heading, "text": None},
+                {"heading": start_heading, "text": None},
                 [],
                 {"title": sec["title"], "section_id": sec["id"]},
                 {"new_heading": sec["title"]},
@@ -166,33 +167,26 @@ def document_findings(
     cov = requirement_coverage(blocks, graph)
     missing_reqs = [r for r in cov if r["status"] == "Missing"]
     partial_reqs = [r for r in cov if r["status"] == "Partial"]
-    ai_proposed: dict[str, str] = {}
-    if llm is not None and missing_reqs and getattr(llm, "provider", "mock") == "copilot":
-        ai_proposed = _draft_missing_proposals(llm, missing_reqs, graph)
-    for r in missing_reqs:
-        extra = {"proposed_text": ai_proposed[r["id"]]} if r["id"] in ai_proposed else None
-        add(
-            "missing_requirement",
-            {"heading": last_heading, "text": None},
-            [r["id"]],
-            {"id": r["id"], "title": r["title"]},
-            extra,
-        )
-    for r in partial_reqs:
-        first_heading = next((h for h, t in pairs if r["id"] in t), last_heading)
-        add(
-            "partial_requirement",
-            {"heading": first_heading, "text": r["id"] if r["id"] in full_text else None},
-            [r["id"]],
-            {"id": r["id"], "title": r["title"]},
-        )
+    # One finding per gap kind: a design document covers part of the project's requirements,
+    # so a comment per unreferenced requirement would bury the review.
+    listed = int(rules["missing_requirement"].get("listed", 15))
+    for key, gap in (("missing_requirement", missing_reqs), ("partial_requirement", partial_reqs)):
+        if gap:
+            shown = ", ".join(r["id"] for r in gap[:listed])
+            more = f" and {len(gap) - listed} more" if len(gap) > listed else ""
+            add(
+                key,
+                {"heading": start_heading, "text": None},
+                [r["id"] for r in gap],
+                {"count": len(gap), "ids": shown + more},
+            )
 
     # 3. Unknown IDs referenced in the document (only when evidence exists).
     known_ids = {a["id"] for a in graph["artifacts"]}
     if known_ids:
         for ref_id in doc_outline.get("ids", []):
             if ref_id not in known_ids:
-                where = next((h for h, t in pairs if ref_id in t), last_heading)
+                where = next((h for h, t in pairs if ref_id in t), start_heading)
                 add(
                     "unknown_id",
                     {"heading": where, "text": ref_id},
@@ -225,7 +219,7 @@ def document_findings(
             if comp["id"] not in full_text and comp["title"].lower() not in full_lower:
                 add(
                     "missing_component",
-                    {"heading": last_heading, "text": None},
+                    {"heading": start_heading, "text": None},
                     [comp["id"]],
                     {"id": comp["id"], "title": comp["title"]},
                 )
@@ -242,7 +236,7 @@ def document_findings(
                 code_count += 1
                 add(
                     "missing_code_file",
-                    {"heading": last_heading, "text": None},
+                    {"heading": start_heading, "text": None},
                     [cf["id"]],
                     {"id": cf["id"], "path": path},
                 )
@@ -262,41 +256,3 @@ def document_findings(
                 )
 
     return findings
-
-
-def _draft_missing_proposals(llm: object, missing: list[dict], graph: dict) -> dict[str, str]:
-    """Use the existing review.findings prompt when Copilot is active; validate as suggested."""
-    from dhf.generate import load_prompt
-    from dhf.generate.validator import validate_claims
-
-    nodes = {a["id"]: a for a in graph["artifacts"]}
-    evidence = [nodes[r["id"]] for r in missing[:10] if r["id"] in nodes]
-    if not evidence:
-        return {}
-    prompt = load_prompt("review.findings@1")
-    pack = {
-        "facts": {
-            "review_drafting": "missing_requirements",
-            "gap_findings": [{"artifact_id": r["id"], "title": r["title"]} for r in missing[:10]],
-        },
-        "evidence": evidence,
-        "preferred_kind": "suggested",
-        "max_claims": min(10, len(evidence)),
-    }
-    try:
-        raw = llm.generate(  # type: ignore[attr-defined]
-            prompt["id"],
-            prompt["version"],
-            prompt["body"],
-            pack,
-            prompt["max_output_tokens"],
-            output_schema=prompt["output_schema"],
-        )
-        checked = validate_claims(raw, pack, ["suggested"])
-    except Exception:
-        return {}
-    proposals: dict[str, str] = {}
-    for claim in checked["claims"]:
-        for cid in claim["citations"]:
-            proposals.setdefault(cid, claim["text"])
-    return proposals

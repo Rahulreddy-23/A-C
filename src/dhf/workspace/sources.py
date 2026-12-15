@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from dhf.config import setting
 from dhf.ingest.ado import ADO, DEFAULT_FOLLOW
+from dhf.ingest.discovery import id_field_candidates
 
 DOC_TYPES = ("sad", "sdd", "sstr", "drr", "sfmea")
 REQUIREMENT_TYPES = {"user_need", "system_req", "software_req"}
@@ -186,7 +187,9 @@ class WorkspaceADO(ADO):
             connection["org_url"],
             connection["project_name"],
             pat,
-            {"follow": {"types": list(DEFAULT_FOLLOW)}, "history": False},
+            # Code comes from GitHub here: an ADO_DEVICE_REPO left in .env must not make a
+            # work-item fetch read ADO Git, which a Work Items PAT cannot (401 "PAT rejected").
+            {"follow": {"types": list(DEFAULT_FOLLOW)}, "history": False, "repository": ""},
             trust_env=False,
             mapping=mapping,
         )
@@ -232,6 +235,7 @@ class WorkspaceADO(ADO):
                 )
 
         items = self.fetch(ids)
+        self.use_document_ids(items)
         if self.runs_read():
             related = {
                 int(relation["url"].rsplit("/", 1)[-1])
@@ -254,6 +258,19 @@ class WorkspaceADO(ADO):
                 raise WorkspaceError(422, "The selection and its linked test cases are too broad.")
             items.extend(self.fetch(sorted(related)))
         return items
+
+    def use_document_ids(self, items: list[dict]) -> None:
+        """Name items by the document ID field their type carries (SPEC-X-12), as Word
+        documents cite them, when exactly one field holds such IDs for every work-item type
+        of that kind; otherwise they stay ADO-<id>."""
+        kinds = self.mapping["work_item_types"]
+        fields: dict[str, set[str]] = {}
+        for typ, found in id_field_candidates(items).items():
+            if typ in kinds:
+                kind = kinds[typ]
+                fields[kind] = fields[kind] & set(found) if kind in fields else set(found)
+        chosen = {kind: next(iter(f)) for kind, f in fields.items() if len(f) == 1}
+        self.mapping["id_fields"] = {**chosen, **self.mapping.get("id_fields", {})}
 
     def collection(self, path: str, params: dict | None = None) -> list[dict]:
         if path in self.run_results:

@@ -3,6 +3,29 @@
 const $ = id => document.getElementById(id);
 const DOCS = ['sad', 'sdd', 'sstr', 'drr', 'sfmea'];
 const SHORT = {sad: 'SAD', sdd: 'SDD', sstr: 'SSTR', drr: 'DRR', sfmea: 'sFMEA'};
+const DOC_FULL = {
+  sad: 'Software Architecture Document',
+  sdd: 'Software Detailed Design',
+  sstr: 'Software System Test Report',
+  drr: 'Design Review Record',
+  sfmea: 'Software FMEA'
+};
+const GLOSSARY = {
+  evidence: {term: 'Evidence', meaning: 'The requirements, design files, code and test results this app reads from your sources. e.g. Work item SRS-012 from Azure DevOps or a test results CSV.'},
+  trace_link: {term: 'Trace link', meaning: 'A confirmed connection between two items, such as a requirement and the test that verifies it. e.g. TC-114 verifies SRS-012.'},
+  gap: {term: 'Gap', meaning: 'A requirement with nothing linked to it yet, such as no design or no test. e.g. "SRS-012 has no test."'},
+  rtm: {term: 'RTM', meaning: 'Requirement Traceability Matrix: a table showing each requirement alongside its design, code, tests and risk controls. e.g. Export RTM (CSV) downloads this table for review.'},
+  blocker: {term: 'Blocker', meaning: 'Something a person must decide or write before the document can be approved. e.g. An AI suggestion that still needs to be accepted or rejected.'},
+  claim_kinds: {term: 'Sourced / inferred / suggested', meaning: 'Taken straight from evidence / concluded from evidence / proposed by the AI for a person to decide. e.g. A release conclusion is always marked Suggested.'},
+  redline: {term: 'Redline', meaning: 'A copy showing what changed since the previous version, as Word tracked changes. e.g. Updating a draft after SRS-012 changes marks only the edited text.'},
+  validator: {term: 'Validator', meaning: 'The automatic check that verifies every AI sentence cites real IDs and matches computed numbers before it reaches a document. e.g. A claim citing an unknown ID is rejected for review.'},
+  eqms_ref: {term: 'eQMS reference', meaning: 'The document control or change-request number from your quality management system. e.g. DCR-1234.'},
+  ai_question: {term: 'Question', meaning: 'A question raised when evidence is missing or unclear, instead of letting the app guess. e.g. Asking for the maximum infusion rate when the spec says TBD.'},
+  stale: {term: 'Stale section', meaning: 'A document section whose source requirement, code or test result changed after the draft was written. e.g. Editing SRS-012 marks the Architecture section stale.'},
+  anchor: {term: 'Anchor', meaning: 'The heading or sentence in an existing Word document where a finding or tracked change will be placed. e.g. The "Alarm handling" heading in an existing SAD.'},
+  pat: {term: 'PAT', meaning: 'A personal access token: a password-like key that lets this app read Azure DevOps or GitHub on your behalf, read-only. e.g. A token with Work Items (Read).'},
+  wiql: {term: 'WIQL', meaning: 'Azure DevOps\'s query language. Use it only if you already have a query written. e.g. SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = \'Kestrel\'.'}
+};
 const STAGE = {
   no_inputs: ['No inputs yet', 'muted'], inputs_ready: ['Ready to draft', ''], draft: ['Needs review', 's-warn'],
   in_review: ['In review', 's-warn'], ready: ['Ready for approval', 's-ok'], approved: ['Approved', 's-ok']
@@ -155,6 +178,15 @@ const download = (href, text, cls = 'btn') => h('a', {class: cls, href, text, do
 const section = (title, meta, ...body) => h('section', {class: 'section'}, h('div', {class: 'section-head'}, h('h2', {text: title}), meta ? h('span', {text: meta}) : null), ...body);
 const head = (title, text, ...actions) => h('div', {class: 'head'}, h('div', {}, h('h1', {text: title}), text ? h('p', {text}) : null), actions.some(Boolean) ? h('div', {class: 'actions'}, actions) : null);
 const empty = (title, text, ...actions) => h('div', {class: 'empty'}, h('h2', {text: title}), h('p', {text}), actions.length ? h('div', {class: 'actions'}, actions) : null);
+const docTitle = d => ctx.session?.profile?.documents?.[d]?.title || DOC_FULL[d] || SHORT[d] || d;
+const docCode = d => h('abbr', {title: docTitle(d), text: SHORT[d] || d.toUpperCase()});
+function glossaryPanel(keys) {
+  const items = keys.map(k => GLOSSARY[k]).filter(Boolean);
+  if (!items.length) return null;
+  return h('details', {class: 'glossary'},
+    h('summary', {text: 'What do these words mean?'}),
+    h('dl', {class: 'glossary-list'}, items.flatMap(item => [h('dt', {text: item.term}), h('dd', {text: item.meaning})])));
+}
 function clearFieldError(input) {
   input.removeAttribute('aria-invalid');
   const wrap = input.closest('.field');
@@ -353,7 +385,7 @@ function paintTop() {
   $('q-menu').replaceChildren(...[
     h('div', {class: 'q-menu-head'}, h('span', {text: (ctx.project.details.name || ctx.pid) + ' · Open questions'}), h('span', {class: 'num', text: String(qOpen)})),
     ...(openList.length ? openList.slice(0, 5).map(q => h('a', {class: 'q-menu-item', href: at('questions'), onclick: () => { qPop.open = false; }},
-      h('small', {text: (q.document ? SHORT[q.document] || q.document.toUpperCase() : 'Project-wide') + (q.section ? ' · ' + q.section : '')}),
+      h('small', {}, q.document ? docCode(q.document) : 'Project-wide', q.section ? ' · ' + q.section : ''),
       h('span', {text: q.text}))) : [h('p', {class: 'muted', style: 'padding:8px 10px', text: 'No open questions.'})]),
     h('div', {class: 'q-menu-foot'}, h('a', {href: at('questions'), class: 'btn quiet', text: openList.length > 5 ? 'View all ' + openList.length + ' open questions' : 'Open Questions page', onclick: () => { qPop.open = false; }}))
   ].filter(Boolean));
@@ -373,6 +405,7 @@ function paintSwitch() {
       h('span', {class: 'clip', text: p.name + (p.archived ? ' (archived)' : '')}), h('small', {text: p.release ? 'Release ' + p.release : ''}))),
     h('a', {class: 'all', href: '#/projects'}, 'All projects'));
   $('crumb-page').textContent = r.name === 'documents' ? (SHORT[r.sub] || 'Documents') : PAGE_TITLE[r.name] || 'Overview';
+  $('crumb-page').title = r.name === 'documents' ? docTitle(r.sub) : '';
 }
 function choose(pid) {
   ctx.pid = pid;
@@ -451,7 +484,7 @@ async function overviewPage() {
   const total = r.user_need + r.system_req + r.software_req;
   const subject = data.subject === 'system_req' ? 'system requirement' : 'software requirement';
   const meta = [d.product, d.version && 'Version ' + d.version, d.release && 'Release ' + d.release].filter(Boolean).join(' · ');
-  const title = head(d.name || ctx.pid, meta || 'Project overview', total ? external(base() + '/evidence', 'Open trace graph') : null, link(at('review'), 'Review work', 'btn primary'));
+  const title = head(d.name || ctx.pid, meta || 'Project overview: track document stages, coverage and open review work.', total ? external(base() + '/evidence', 'Open trace graph') : null, link(at('review'), 'Review work', 'btn primary'));
   const banner = finishSetupBanner();
   if (!total) return [title, banner, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad'), 'Add document inputs')), connectionsSection()];
   const res = data.results;
@@ -637,7 +670,7 @@ async function setupPage(sub) {
       const [, , title, label] = docMark(c);
       const needs = profile.documents[doc.type].inputs.map(r => profile.inputs[r]?.label || r).join(', ');
       return h('a', {class: 'doc-card', href: at('documents/' + doc.type), title: doc.title + ': ' + title},
-        h('span', {class: 'code'}, SHORT[doc.type], h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
+        h('span', {class: 'code'}, docCode(doc.type), h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
         h('span', {class: 'title', text: doc.title}),
         h('span', {class: 'setup-doc-needs', text: 'Needs: ' + needs}),
         h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not drafted'})));
@@ -676,7 +709,7 @@ function documentCards() {
     const c = compact(doc);
     const [, , title, label] = docMark(c);
     return h('a', {class: 'doc-card', href: at('documents/' + doc.type), title: doc.title + ': ' + title},
-      h('span', {class: 'code'}, SHORT[doc.type], h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
+      h('span', {class: 'code'}, docCode(doc.type), h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
       h('span', {class: 'title', text: doc.title}),
       h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not drafted'}),
         c.blockers ? h('span', {class: 's-needs', text: plural(c.blockers, 'blocker')}) : c.approval ? h('span', {class: 'mono', text: c.approval}) : null));
@@ -712,7 +745,7 @@ const PROJECT_FIELDS = [
   ['business_unit', 'Business unit', 'text', false, 'project_business_unit'], ['description', 'Description', 'textarea', false, 'project_description']
 ];
 async function projectsPage(sub) {
-  if (sub === 'new') return [head('Create project', 'A project is one product release. It starts empty: connect Azure DevOps or add document files next.'), h('section', {class: 'section'}, projectForm(null))];
+  if (sub === 'new') return [head('Create project', 'A project is one product release. Enter the name and release, then follow the setup guide to connect your sources.'), h('section', {class: 'section'}, projectForm(null))];
   const active = ctx.projects.filter(p => !p.archived), archived = ctx.projects.filter(p => p.archived);
   const profile = ctx.session.profile.documents;
   const docs = DOCS.filter(d => profile[d]);
@@ -721,7 +754,7 @@ async function projectsPage(sub) {
     if (!doc) return null;
     const [, , title, label] = docMark(doc);
     return h('a', {class: 'doc-chip', href: at('documents/' + d, p.id), title: profile[d].title + ': ' + title},
-      h('span', {class: 'sr-only', text: p.name + ', '}), h('b', {text: SHORT[d]}),
+      h('span', {class: 'sr-only', text: p.name + ', '}), h('b', {}, docCode(d)),
       h('span', {class: doc.stage === 'approved' ? 's-ok' : '', text: doc.version ? 'v' + doc.version + (doc.stage === 'approved' ? ' approved' : '') : label}),
       doc.blockers ? h('span', {class: 'count', text: String(doc.blockers), title: plural(doc.blockers, 'review blocker')}) : null);
   };
@@ -902,8 +935,8 @@ async function existingDocumentPage(doc, step, profile, row, modeSwitch) {
   const nav = h('div', {class: 'step-nav'},
     prev ? link(at('documents/' + doc + '/' + prev[0]), 'Back: ' + prev[1], 'btn quiet') : h('span'),
     next ? link(at('documents/' + doc + '/' + next[0]), 'Next: ' + next[1], 'btn primary') : null);
-  const title = head(profile.title + ' (' + SHORT[doc] + ')', projectName + ' · Review an existing Word document: find gaps, apply approved tracked changes, and finalize a clean copy.');
-  return [title, modeSwitch, stepper, shown, h('div', {class: 'step-body'}, body), nav];
+  const title = head(profile.title + ' (' + SHORT[doc] + ')', projectName + ': upload an existing Word document to find coverage gaps, apply approved tracked changes and download a clean final copy.');
+  return [title, modeSwitch, glossaryPanel(['gap', 'anchor', 'redline', 'evidence']), stepper, shown, h('div', {class: 'step-body'}, body), nav];
 }
 function existingInputsView(doc, exState, inputs) {
   const status = h('p', {class: 'note'});
@@ -1469,16 +1502,17 @@ const TRACE = {graph: 'Graph', requirements: 'Requirements', design: 'Design', c
 async function tracePage(tab) {
   if (!TRACE[tab]) tab = 'graph';
   const [{trace, groups}, graph] = await Promise.all([api(base() + '/traceability'), tab === 'graph' ? api(base() + '/traceability/graph') : null]);
-  const title = head('Traceability', 'Requirement → architecture → design → code → tests → results → risk controls, computed from the evidence.',
+  const title = head('Traceability', 'See how requirements connect to design, code, tests and risk controls. Open Graph or Gap analysis to find missing links.',
     trace.rows.length ? download(base() + '/rtm.csv', 'Export RTM (CSV)') : null, trace.rows.length ? external(base() + '/evidence', 'Open evidence explorer') : null);
   const tabs = h('nav', {class: 'tabs', 'aria-label': 'Traceability views'}, Object.entries(TRACE).map(([key, label]) => h('a', {href: at('traceability/') + key, text: label, 'aria-current': key === tab ? 'page' : null})));
-  if (tab === 'gaps') return [title, tabs, gapView(groups)];
-  if (tab === 'graph') return [title, tabs, graph.nodes.length ? graphView(graph) : empty('No evidence yet', 'Fetch requirements, add inputs or read a repository to see how they trace.', link(at('github'), 'Read a repository', 'btn'), link(at('azure'), 'Fetch requirements', 'btn'))];
-  if (!trace.rows.length) return [title, tabs, empty('No requirements yet', 'Fetch requirements from Azure DevOps, or add an SRD, PRD or software specification to a document.', link(at('documents/sad'), 'Add inputs', 'btn primary'))];
+  const glossary = glossaryPanel(['evidence', 'trace_link', 'gap', 'rtm']);
+  if (tab === 'gaps') return [title, tabs, glossary, groups.length ? gapView(groups) : empty('No gaps checked yet', 'Fetch requirements from Azure DevOps or upload document inputs to run gap analysis.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad/inputs'), 'Add document inputs'))];
+  if (tab === 'graph') return [title, tabs, glossary, graph.nodes.length ? graphView(graph) : empty('No evidence yet', 'Fetch requirements, add inputs or read a repository to see how items trace together.', link(at('azure'), 'Fetch requirements', 'btn primary'), link(at('github'), 'Read a repository', 'btn'))];
+  if (!trace.rows.length) return [title, tabs, glossary, empty('No requirements yet', 'Fetch requirements from Azure DevOps, or add an SRD, PRD or software specification to a document.', link(at('documents/sad/inputs'), 'Add inputs', 'btn primary'))];
   const levels = {requirements: null, design: ['architecture', 'design'], code: ['code'], verification: ['verification'], risk: ['risk']}[tab];
   const coverage = trace.coverage.filter(c => !levels || levels.includes(c.id));
   const blind = coverage.filter(c => !c.assessable);
-  return [title, tabs,
+  return [title, tabs, glossary,
     section('Coverage', 'of ' + plural(trace.rows.length, trace.subject === 'system_req' ? 'system requirement' : 'software requirement') + (tab === 'verification' ? ' · ' + trace.passed + ' with every latest result passed' : ''), bars(coverage),
       blind.length ? note(blind.map(c => c.label).join(', ') + ': the inputs cannot record this link, so an empty cell is not a gap. Connect the source that holds it.', 'warn') : null),
     matrix(trace, levels)];
@@ -1640,12 +1674,13 @@ const REVIEW = {suggestions: 'AI suggestions', queue: 'Review queue', changes: '
 async function reviewPage(tab) {
   if (!REVIEW[tab]) tab = 'suggestions';
   const data = await api(base() + '/review');
-  const title = head('Review', 'AI never overwrites a document. Reviewers decide each suggestion, write what only a person can, and record the eQMS approval.');
+  const title = head('Review', 'Review AI-drafted sections before approval. Decide each AI suggestion, write human-only sections and record your eQMS approval.');
   const tabs = h('nav', {class: 'tabs', 'aria-label': 'Review views'}, Object.entries(REVIEW).map(([key, label]) => h('a', {href: at('review/') + key, text: label, 'aria-current': key === tab ? 'page' : null})));
+  const glossary = glossaryPanel(['blocker', 'claim_kinds', 'redline', 'validator', 'eqms_ref']);
   const shown = flash ? note(flash.text, flash.tone) : null;
   flash = null;
-  if (!data.queue.length) return [title, tabs, empty('Nothing to review yet', 'Generate a draft on a document page; its suggestions and review tasks appear here.', link(at('documents/sstr'), 'Open a document', 'btn primary'))];
-  return [title, tabs, shown, {suggestions: suggestionsView, queue: queueView, changes: changesView, approval: approvalView}[tab](data)];
+  if (!data.queue.length) return [title, tabs, glossary, empty('Nothing to review yet', 'Generate a draft on a document page; its AI suggestions and review tasks appear here.', link(at('documents/sad'), 'Open a document', 'btn primary'))];
+  return [title, tabs, glossary, shown, {suggestions: suggestionsView, queue: queueView, changes: changesView, approval: approvalView}[tab](data)];
 }
 const DONE = {suggestion: p => (p.decision === 'accepted' ? 'Accepted' : 'Rejected') + ' the suggestion.', section: () => 'Section saved.', validation: () => 'Rejection marked reviewed.'};
 function decide(doc, payload, status, button) {
@@ -1659,7 +1694,7 @@ function suggestionsView(data) {
   const status = h('p', {class: 'note'});
   const show = h('select', {'aria-label': 'Show'}, [['open', 'Open'], ['accepted', 'Accepted'], ['rejected', 'Rejected'], ['all', 'All']].map(([v, t]) => h('option', {value: v, text: t})));
   const docs = [...new Set(data.suggestions.map(s => s.document))];
-  const which = h('select', {'aria-label': 'Document'}, h('option', {value: '', text: 'All documents'}), docs.map(d => h('option', {value: d, text: SHORT[d]})));
+  const which = h('select', {'aria-label': 'Document'}, h('option', {value: '', text: 'All documents'}), docs.map(d => h('option', {value: d, text: SHORT[d] + ' — ' + docTitle(d)})));
   const rationale = h('input', {id: 'bulk-rationale', maxlength: '500', placeholder: HINTS.review_bulk_rationale.placeholder});
   const selected = new Set();
   const count = h('span', {class: 'muted'});
@@ -1704,7 +1739,7 @@ function suggestionsView(data) {
         decide(s.document, {kind: 'suggestion', key: s.key, decision, rationale: rationale.value}, status, event.currentTarget);
       };
       return h('tr', {class: 'suggestion'}, h('td', {}, box),
-        h('td', {}, h('div', {class: 'muted', text: SHORT[s.document] + ' · ' + s.sections.join(' · ')}), h('p', {text: s.text}),
+        h('td', {}, h('div', {class: 'muted'}, docCode(s.document), ' · ' + s.sections.join(' · ')), h('p', {text: s.text}),
           h('div', {class: 'sources'}, 'Sources', s.citations.length ? s.citations.map(ref) : h('span', {text: 'none recorded'}),
             s.confidence !== null && s.confidence !== undefined ? h('span', {text: '· confidence ' + Math.round(s.confidence * 100) + '%'}) : null),
           s.status !== 'open' ? h('div', {class: 'help', text: (s.status === 'accepted' ? 'Accepted' : 'Rejected') + ' by ' + s.reviewer + ': ' + s.rationale}) : null),
@@ -1844,7 +1879,8 @@ async function questionsPage() {
     render(false);
   }, error => say(status, error.message, 'error')), 'primary');
   applyBtn.disabled = !counts.answered;
-  const title = head('Questions', projectName + ': questions asked when evidence is missing or ambiguous. Answers become cited evidence and redraft only their sections.', applyBtn);
+  const title = head('Questions', projectName + ': answer questions raised when evidence is missing or unclear. Saved answers become cited evidence and redraft only their sections.', applyBtn);
+  const glossary = glossaryPanel(['ai_question', 'evidence', 'stale']);
   const filters = h('div', {class: 'seg', role: 'group', 'aria-label': 'Filter questions'},
     [['open', 'Open (' + counts.open + ')'], ['answered', 'Answered (' + counts.answered + ')'], ['applied', 'Applied (' + counts.applied + ')'], ['all', 'All (' + counts.total + ')']].map(([key, label]) => {
       const b = h('button', {type: 'button', text: label, 'aria-pressed': String(qFilter === key)});
@@ -1852,8 +1888,8 @@ async function questionsPage() {
       return b;
     }));
   const list = data.questions.filter(q => qFilter === 'all' || q.status === qFilter);
-  if (!data.questions.length) return [title, shown, empty('No questions right now', 'When rules find missing inputs or AI sections ask a question instead of guessing, they appear here.', link(at('overview'), 'Back to overview', 'btn'))];
-  if (!list.length) return [title, shown, status, h('div', {class: 'toolbar'}, filters), empty('No ' + qFilter.replace('_', ' ') + ' questions', 'Switch the filter above to see questions in other states.')];
+  if (!data.questions.length) return [title, glossary, shown, empty('No questions right now', 'When rules find missing inputs or AI sections ask instead of guessing, they appear here. Open a document to check or generate a draft.', link(at('documents/sad'), 'Open a document', 'btn primary'), link(at('overview'), 'Back to overview', 'btn quiet'))];
+  if (!list.length) return [title, glossary, shown, status, h('div', {class: 'toolbar'}, filters), empty('No ' + qFilter.replace('_', ' ') + ' questions', 'Switch the filter to see questions in other states.', btn('Show all questions', () => { qFilter = 'all'; render(false); }, 'primary'))];
   const byDoc = new Map();
   for (const q of list) {
     const dKey = q.document || '__project__';
@@ -1870,7 +1906,7 @@ async function questionsPage() {
       h('div', {class: 'q-cards'}, items.map(q => questionCard(q)))));
     return section(docLabel, plural([...secMap.values()].flat().length, 'question'), ...blocks);
   });
-  return [title, shown, status, h('div', {class: 'toolbar'}, filters), ...groups];
+  return [title, glossary, shown, status, h('div', {class: 'toolbar'}, filters), ...groups];
 }
 function questionCard(q) {
   const cardStatus = h('p', {class: 'note'});
@@ -1921,8 +1957,9 @@ const EVENT_BADGE = {
 async function changesPage() {
   const {events} = await api(base() + '/changes');
   const projectName = ctx.project.details.name || ctx.pid;
-  const title = head('Changes', projectName + ': every fetch, draft update, answer applied, review decision and approval in chronological order.');
-  if (!events.length) return [title, empty('No changes recorded yet', 'Fetch requirements, read a repository or generate a draft to start the project timeline.', link(at('overview'), 'Back to overview', 'btn'))];
+  const title = head('Changes', projectName + ': every import, draft update, answer applied, review decision and approval in chronological order. Select Show changes on a draft to inspect what changed.');
+  const glossary = glossaryPanel(['stale', 'redline', 'evidence']);
+  if (!events.length) return [title, glossary, empty('No changes recorded yet', 'Fetch requirements, upload files or generate a draft to start the project timeline.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad/inputs'), 'Add document inputs'))];
   const byDay = new Map();
   for (const ev of events) {
     const day = ev.at ? shortDate(ev.at) : 'Unknown date';
@@ -1931,7 +1968,7 @@ async function changesPage() {
   }
   const groups = [...byDay.entries()].map(([day, list]) => section(day, plural(list.length, 'event'),
     h('ul', {class: 'timeline'}, list.map(ev => timelineRow(ev)))));
-  return [title, ...groups];
+  return [title, glossary, ...groups];
 }
 function timelineRow(ev) {
   const [label, tone] = EVENT_BADGE[ev.kind] || [ev.kind.replaceAll('_', ' '), ''];
@@ -1958,7 +1995,7 @@ function timelineRow(ev) {
     h('div', {class: 'tl-head'},
       h('div', {class: 'tl-main'},
         h('span', {class: 'badge ' + tone, text: label}),
-        ev.document ? h('span', {class: 'badge', text: SHORT[ev.document] || ev.document.toUpperCase()}) : null,
+        ev.document ? h('span', {class: 'badge', title: docTitle(ev.document)}, docCode(ev.document)) : null,
         h('span', {class: 'tl-summary', text: ev.summary})),
       h('div', {class: 'actions'},
         h('span', {class: 'muted', text: ev.actor + (timeText ? ' · ' + timeText : '')}),
@@ -2004,7 +2041,7 @@ async function githubPage() {
   const shown = flash ? note(flash.text, flash.tone) : null;
   flash = null;
   const rows = Object.fromEntries(data.github.map(r => [r.slot, r]));
-  return [head('GitHub', 'Two tokens with two jobs. GitHub is only ever read: nothing is written to your repositories.'), shown,
+  return [head('GitHub', 'Connect GitHub (read-only) for AI drafting with Copilot and for reading source code repositories. Save a token below, then select Test.'), shown,
     data.encryption_configured ? null : note('Saving a token needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
     h('div', {class: 'cols even'}, h('div', {}, tokenCard('copilot', rows)), h('div', {}, tokenCard('repositories', rows))),
     repoSection(repos, rows),
@@ -2192,7 +2229,7 @@ async function settingsPage(tab) {
       await api(base() + '/archive', send('POST', {archived: !d.archived}));
       location.hash = '#/projects';
     }), d.archived ? '' : 'danger');
-    return [head('Settings', 'How this project drafts, and its details. Name and release are required; the rest is for reference.'), tabs, shown,
+    return [head('Settings', 'Update this project\'s name, release and reference details, or archive it when finished.'), tabs, shown,
       section('Project details', null, projectForm(d)),
       section(d.archived ? 'Restore' : 'Archive', null, h('p', {class: 'lead', text: 'Archiving hides the project from the switcher. Its evidence, drafts and approvals stay on this computer, and All projects can restore it.'}), d.release ? archive : h('p', {class: 'muted', text: 'Save the project details first.'}))];
   }
@@ -2218,7 +2255,7 @@ async function settingsPage(tab) {
     const main = allowanceMain(checked?.allowance);
     const cap = 'remaining_credits' in b ? b.remaining_credits.toFixed(1) + ' of ' + b.hard_cap_credits + ' credits left this month' : 'remaining_usd' in b ? '$' + b.remaining_usd.toFixed(2) + ' of $' + b.hard_cap_usd.toFixed(2) + ' left' : '—';
     const copilot = ai.provider === 'copilot';
-    return [head('Settings', 'How this project drafts, and its details.'), tabs, shown,
+    return [head('Settings', 'Choose whether this project drafts with offline rules or GitHub Copilot, and review the built-in guardrails.'), tabs, shown,
       h('div', {class: 'cols'},
         h('div', {}, section('AI drafting', ai.source === 'project' ? 'this project' : 'default from .env',
           h('div', {class: 'seg big', role: 'group', 'aria-label': 'AI provider'}, choice('mock', 'Offline rules', 'No AI. Copies cited source text.'), choice('copilot', 'GitHub Copilot', 'Drafts prose from the evidence.')),
@@ -2244,12 +2281,12 @@ async function azurePage() {
   const overrides = data.connections.filter(c => c.document_type);
   const shown = flash ? note(flash.text, flash.tone) : null;
   flash = null;
-  return [head('Azure DevOps', 'Requirements, tests and results are read from Azure DevOps, never written. The project connection is shared by every document that does not use its own.'), shown,
+  return [head('Azure DevOps', 'Connect Azure DevOps (read-only) to import requirements, tests and results. Save your connection details, test access and fetch requirements.'), glossaryPanel(['pat', 'wiql', 'evidence']), shown,
     data.encryption_configured ? null : note('Saving a PAT needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
     h('div', {class: 'cols'},
       section('Azure DevOps connection', 'read-only', connectionForm(null, connection, () => render(false))),
       h('div', {},
-        section('Document connections', null, overrides.length ? h('ul', {class: 'rows'}, overrides.map(c => h('li', {}, h('a', {href: at('documents/') + c.document_type, text: SHORT[c.document_type]}), h('span', {class: 'muted', text: c.org_url.replace(/^https:\/\//, '') + ' · ' + c.project_name})))) : h('p', {class: 'muted', text: 'None. A document page can switch to its own connection.'})),
+        section('Document connections', null, overrides.length ? h('ul', {class: 'rows'}, overrides.map(c => h('li', {}, h('a', {href: at('documents/') + c.document_type, title: docTitle(c.document_type)}, docTitle(c.document_type) + ' (' + SHORT[c.document_type] + ')'), h('span', {class: 'muted', text: c.org_url.replace(/^https:\/\//, '') + ' · ' + c.project_name})))) : h('p', {class: 'muted', text: 'None. A document page can switch to its own connection.'})),
         section('Token activity', 'never the token itself', data.audit.length ? h('ul', {class: 'rows'}, data.audit.map(e => h('li', {}, h('span', {text: e.action.replaceAll('_', ' ') + ' · ' + e.actor}), h('span', {class: 'num muted', text: when(e.at)})))) : h('p', {class: 'muted', text: 'No activity yet.'}))))];
 }
 

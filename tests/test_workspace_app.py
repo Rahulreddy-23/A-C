@@ -581,3 +581,103 @@ def test_consistency_and_risk_findings_read_as_full_rows() -> None:
         "F01",
         "Record a control.",
     )
+
+
+def _extract_js_object(source: str, name: str) -> str:
+    match = re.search(rf"\bconst\s+{name}\s*=\s*\{{", source)
+    assert match, f"Missing const {name} in app.js"
+    start = match.end() - 1
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    for idx in range(start, len(source)):
+        ch = source[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+        else:
+            if ch in ("'", '"', "`"):
+                in_str = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return source[start : idx + 1]
+    raise AssertionError(f"Unclosed object literal for {name}")
+
+
+def _extract_field_calls(source: str) -> list[tuple[int, str, str]]:
+    calls: list[tuple[int, str, str]] = []
+    for match in re.finditer(r"h\(\s*'(input|textarea)'\s*,\s*\{", source):
+        tag = match.group(1)
+        start = match.end() - 1
+        depth = 0
+        in_str: str | None = None
+        escaped = False
+        end = start
+        for idx in range(start, len(source)):
+            ch = source[idx]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == in_str:
+                    in_str = None
+            else:
+                if ch in ("'", '"', "`"):
+                    in_str = ch
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = idx + 1
+                        break
+        line = source.count("\n", 0, match.start()) + 1
+        calls.append((line, tag, source[start:end]))
+    return calls
+
+
+def test_every_text_field_has_an_example() -> None:
+    app_js = Path("specs/render/workspace/app.js").read_text(encoding="utf-8")
+    styles_css = Path("specs/render/workspace/styles.css").read_text(encoding="utf-8")
+    assert "::placeholder" in styles_css
+    _extract_js_object(app_js, "HINTS")
+    exempt = re.compile(r"type:\s*'(?:checkbox|radio|file|date|datetime-local)'")
+    missing = []
+    for line, tag, props in _extract_field_calls(app_js):
+        if tag == "input" and exempt.search(props):
+            continue
+        if "placeholder:" not in props and "HINTS" not in props:
+            missing.append((line, tag, props))
+    assert not missing, f"Fields without placeholder or HINTS: {missing}"
+
+
+def test_setup_route_and_steps() -> None:
+    page = assemble_page().decode("utf-8")
+    assert "setup:" in page
+    assert "'setup'" in page
+    for title in (
+        "About the project",
+        "Where your requirements come from",
+        "AI drafting",
+        "Code from GitHub",
+        "You're ready",
+    ):
+        assert title in page, f"Missing setup step title: {title}"
+    assert "at('setup', saved.id)" in page
+
+
+def test_hints_use_fictional_names_only() -> None:
+    app_js = Path("specs/render/workspace/app.js").read_text(encoding="utf-8")
+    hints = _extract_js_object(app_js, "HINTS")
+    glossary = _extract_js_object(app_js, "GLOSSARY")
+    combined = (hints + "\n" + glossary).lower()
+    for forbidden in ("bd.com", "becton", "@"):
+        assert forbidden not in combined, f"Forbidden string {forbidden!r} in HINTS/GLOSSARY"

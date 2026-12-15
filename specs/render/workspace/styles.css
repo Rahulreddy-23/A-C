@@ -431,4 +431,14 @@ main{padding:18px 16px 48px}
 .setup-choice b{font-weight:650}
 .setup-choice small{color:var(--muted);font-size:12.5px;line-height:1.4}
 .setup-doc-needs{font-size:12.5px;color:var(--muted);line-height:1.4}
+/* glossary & abbreviations */
+abbr[title]{text-decoration:underline dotted color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:2px;cursor:help}
+a abbr[title]{cursor:inherit}
+.glossary{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 16px}
+.glossary>summary{font-size:13.5px;color:var(--link);font-weight:600;list-style-position:outside}
+.glossary[open]>summary{margin-bottom:10px}
+.glossary-list{display:grid;grid-template-columns:minmax(130px,max-content) minmax(0,1fr);gap:8px 18px;font-size:13.5px}
+.glossary-list dt{font-weight:650;color:var(--ink)}
+.glossary-list dd{color:var(--muted);overflow-wrap:anywhere}
+@media(max-width:760px){.glossary-list{grid-template-columns:1fr;gap:4px}.glossary-list dd{margin-bottom:6px}}
 @media(max-width:1000px){.graph-wrap{grid-template-columns:1fr}.inspector{position:static;max-height:none}.repo-form{grid-template-columns:1fr}.repo-form>.btn{margin-top:0;justify-self:start}.setup-choices{grid-template-columns:1fr}.setup-stepper{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.setup-stepper small{display:block}}

@@ -828,7 +828,7 @@ function pairEdits(items) {
   for (let k = 0; k < items.length; k++) {
     const a = items[k], b = items[k + 1];
     const words = a.change === 'delete' && b?.change === 'insert' && a.type === b.type && a.text && b.text ? wordDiff(a.text.replace(AI_MARK, ''), b.text.replace(AI_MARK, '')) : null;
-    if (words) { out.push({...b, change: 'edit', words}); k++; } else out.push(a);
+    if (words) { out.push({...b, change: 'edit', words, previous_text: a.text}); k++; } else out.push(a);
   }
   return out;
 }
@@ -850,12 +850,17 @@ function redlineRow(item) {
     : item.type === 'table' ? redlineTable(item) : item.type === 'diagram' ? h('details', {}, h('summary', {class: 'muted', text: 'Diagram source · ' + plural(text.split('\n').length, 'line')}), h('pre', {class: 'rl-pre', text}))
     : h(kind === 'ins' ? 'ins' : kind === 'del' ? 'del' : 'span', {}, richText(ai ? text.slice(ai[0].length) : text));
   const cited = [...new Set([...text.matchAll(MD_LINK)].map(m => m[1]))];
+  const prevCited = item.previous_text ? [...new Set([...item.previous_text.matchAll(MD_LINK)].map(m => m[1]))] : null;
+  const sourcesChanged = prevCited && prevCited.join('|') !== cited.join('|');
+  const sourcesView = sourcesChanged
+    ? [h('b', {text: 'Sources'}), h('div', {}, prevCited.length ? prevCited.map(cite) : h('span', {class: 'muted', text: 'none'}), ' → ', cited.length ? cited.map(cite) : h('span', {class: 'muted', text: 'none'}))]
+    : cited.length ? [h('b', {text: 'Sources'}), h('div', {}, cited.map(cite))] : null;
   return h('div', {class: ['rl-row', kind, item.type === 'heading' ? 'h' : ''].join(' ').trim()},
     h('div', {class: 'rl-gutter', text: {ins: 'Added', del: 'Removed', edit: 'Edited'}[kind] || ''}),
     h('div', {class: 'rl-text'}, body),
     h('div', {class: 'rl-side'},
       ai ? h('span', {class: 'badge ai', text: ai[1] === 'Inferred' ? 'AI-inferred' : 'Suggested · review required'}) : null,
-      cited.length ? [h('b', {text: 'Sources'}), h('div', {}, cited.map(cite))] : null));
+      sourcesView));
 }
 function redlineSection(doc, data) {
   const c = data.counts, v = data.version;

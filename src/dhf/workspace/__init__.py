@@ -155,6 +155,17 @@ CREATE TABLE IF NOT EXISTS questions (
     PRIMARY KEY (project_id, id),
     UNIQUE (project_id, key)
 );
+CREATE TABLE IF NOT EXISTS document_events (
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    id INTEGER NOT NULL,
+    document_type TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    version INTEGER,
+    actor TEXT NOT NULL,
+    at TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    PRIMARY KEY (project_id, id)
+);
 """
 CODE_CLASSES = ("implements:code_file", "implements:code_change")
 
@@ -812,6 +823,7 @@ class Workspace:
                 "INSERT INTO requirements_snapshots VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (sid, self.project_id, doc, cid, self.fingerprint(row), canonical(graph), at),
             )
+            self.audit(db, cid, actor, "requirements_fetched", at)
         return self.snapshot_metadata(sid, at, graph)
 
     @staticmethod
@@ -1177,6 +1189,14 @@ class Workspace:
                 authored += 1
             else:
                 other = True
+        if authored or other:
+            self.log_event(
+                doc,
+                "answers_applied",
+                manifest["doc_version"],
+                actor,
+                {"authored": authored, "redraft": other},
+            )
         return {"authored": authored, "redraft": other}
 
     def mark_answers_applied(self, doc: str, manifest: dict) -> None:
@@ -1326,6 +1346,146 @@ class Workspace:
         path = self.drafts_dir(doc) / f"{doc}.manifest.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
+    def log_event(
+        self,
+        doc: str,
+        kind: str,
+        version: int | None,
+        actor: str,
+        detail: dict,
+        at: str | None = None,
+    ) -> int:
+        ts = at or now()
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            eid = (
+                db.execute(
+                    "SELECT coalesce(max(id), 0) FROM document_events WHERE project_id=?",
+                    (self.project_id,),
+                ).fetchone()[0]
+                + 1
+            )
+            db.execute(
+                """INSERT INTO document_events
+                   (project_id, id, document_type, kind, version, actor, at, detail)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (self.project_id, eid, doc, kind, version, actor, ts, canonical(detail)),
+            )
+        return eid
+
+    def archive_version(self, doc: str, version: int, markdown: str, manifest: dict) -> None:
+        history = self.drafts_dir(doc) / "history"
+        history.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (history / f"v{version}.md").write_text(markdown, encoding="utf-8", newline="\n")
+        (history / f"v{version}.manifest.json").write_text(
+            json.dumps(manifest, indent=2), encoding="utf-8", newline="\n"
+        )
+
+    def timeline(self, actor: str) -> list[dict]:
+        """Project timeline merging document events, Azure fetches, repo reads and approvals."""
+        self.require_member(actor)
+        events: list[dict] = []
+        with self.database() as db:
+            for row in db.execute(
+                "SELECT * FROM document_events WHERE project_id=? ORDER BY at DESC, id DESC",
+                (self.project_id,),
+            ).fetchall():
+                detail = json.loads(row["detail"])
+                kind, doc, ver = row["kind"], row["document_type"], row["version"]
+                label = doc.upper() if doc != "sfmea" else "sFMEA"
+                if kind == "draft":
+                    changed = detail.get("changed_sections", [])
+                    if ver == 1:
+                        summary = f"Drafted {label} v1"
+                    elif detail.get("redrafted"):
+                        summary = f"Redrafted {label} v{ver} from scratch"
+                    else:
+                        n = len(changed)
+                        word = "section" if n == 1 else "sections"
+                        summary = f"Updated {label} v{ver} ({n} stale {word})"
+                elif kind == "answers_applied":
+                    summary = f"Applied answers to {label}"
+                elif kind == "findings_decided":
+                    n = len(detail.get("ids", []))
+                    st = detail.get("status", "decided")
+                    summary = f"Marked {n} {label} finding(s) {st}"
+                elif kind == "redline":
+                    summary = f"Generated {label} tracked-change copy v{ver or 1}"
+                elif kind == "reviewed_upload":
+                    summary = f"Uploaded reviewed {label} copy"
+                elif kind == "finalized":
+                    summary = f"Finalized {label} v{ver or 1}"
+                else:
+                    summary = f"{label}: {kind.replace('_', ' ')}"
+                events.append(
+                    {
+                        "at": row["at"],
+                        "actor": row["actor"],
+                        "kind": kind,
+                        "document": doc,
+                        "version": ver,
+                        "summary": summary,
+                        "detail": detail,
+                    }
+                )
+            for row in db.execute(
+                """SELECT a.actor, a.action, a.at, c.document_type, c.project_name
+                   FROM project_audit a JOIN azure_connections c ON c.id=a.connection_id
+                   WHERE a.project_id=? AND a.action='requirements_fetched'""",
+                (self.project_id,),
+            ).fetchall():
+                events.append(
+                    {
+                        "at": row["at"],
+                        "actor": row["actor"],
+                        "kind": "azure_fetch",
+                        "document": row["document_type"],
+                        "version": None,
+                        "summary": f"Fetched Azure DevOps requirements ({row['project_name']})",
+                        "detail": {"project_name": row["project_name"]},
+                    }
+                )
+            for row in db.execute(
+                """SELECT actor, action, at FROM github_audit
+                   WHERE project_id=? AND action LIKE 'fetched%'""",
+                (self.project_id,),
+            ).fetchall():
+                repo_name = row["action"].split(":", 1)[1] if ":" in row["action"] else "repository"
+                events.append(
+                    {
+                        "at": row["at"],
+                        "actor": row["actor"],
+                        "kind": "github_fetch",
+                        "document": None,
+                        "version": None,
+                        "summary": f"Read GitHub repository ({repo_name})",
+                        "detail": {"repo": repo_name},
+                    }
+                )
+            for row in db.execute(
+                """SELECT document_type, version, reference, approver, comment, approved_at
+                   FROM document_approvals WHERE project_id=?""",
+                (self.project_id,),
+            ).fetchall():
+                doc = row["document_type"]
+                label = doc.upper() if doc != "sfmea" else "sFMEA"
+                events.append(
+                    {
+                        "at": row["approved_at"],
+                        "actor": row["approver"],
+                        "kind": "approved",
+                        "document": doc,
+                        "version": row["version"],
+                        "summary": (
+                            f"Recorded eQMS approval {row['reference']} "
+                            f"for {label} v{row['version']}"
+                        ),
+                        "detail": {"reference": row["reference"], "comment": row["comment"]},
+                    }
+                )
+        events.sort(key=lambda e: e["at"], reverse=True)
+        return events
+
     def draft(
         self,
         actor: str,
@@ -1356,6 +1516,15 @@ class Workspace:
                 result = generate_document(doc, graph, params, provider, out=out, llm=llm)
                 if manifest is None:
                     self.mark_answers_applied(doc, result["manifest"])
+                    self.archive_version(doc, 1, result["markdown"], result["manifest"])
+                    self.log_event(
+                        doc,
+                        "draft",
+                        1,
+                        actor,
+                        {"changed_sections": [], "causes": {}, "redrafted": False},
+                        at=result["manifest"]["generated_at"],
+                    )
                     return {"updated": True, "version": 1, "stale": [], "redrafted": False}
                 # A full redraft continues the version line and shows Word what changed.
                 result["manifest"]["doc_version"] = manifest["doc_version"] + 1
@@ -1363,6 +1532,19 @@ class Workspace:
                 self.rerender(doc, result["markdown"], result["manifest"])
                 version = result["manifest"]["doc_version"]
                 self.mark_answers_applied(doc, result["manifest"])
+                self.archive_version(doc, version, result["markdown"], result["manifest"])
+                self.log_event(
+                    doc,
+                    "draft",
+                    version,
+                    actor,
+                    {
+                        "changed_sections": [s["id"] for s in result["manifest"]["sections"]],
+                        "causes": {},
+                        "redrafted": True,
+                    },
+                    at=result["manifest"]["generated_at"],
+                )
                 return {"updated": True, "version": version, "stale": [], "redrafted": True}
             markdown = (out / f"{doc}.md").read_text(encoding="utf-8")
             report = impact(graph, manifest)
@@ -1375,7 +1557,17 @@ class Workspace:
             with_code = {**manifest, "params": {**manifest["params"], **self.knowledge_params()}}
             result = regenerate(graph, with_code, markdown, report, out, llm)
             version = result["manifest"]["doc_version"]
+            causes = {s["id"]: s["causes"] for s in report["sections"] if s["status"] == "stale"}
             self.mark_answers_applied(doc, result["manifest"])
+            self.archive_version(doc, version, result["markdown"], result["manifest"])
+            self.log_event(
+                doc,
+                "draft",
+                version,
+                actor,
+                {"changed_sections": stale, "causes": causes, "redrafted": False},
+                at=result["manifest"]["generated_at"],
+            )
             return {"updated": True, "version": version, "stale": stale, "redrafted": False}
 
     def changes(self, actor: str, doc: str) -> dict:
@@ -1451,19 +1643,9 @@ class Workspace:
             },
         }
 
-    def redline(self, actor: str, doc: str) -> dict:
-        """The latest draft against the text it replaced, paragraph by paragraph, as the
-        Word redline shows it. A table whose cells changed keeps its previous rows. Long
-        unchanged runs fold to their first and last three."""
-        self.require_member(actor)
-        self.document(doc)
-        manifest = self.manifest(doc)
-        if manifest is None:
-            raise WorkspaceError(404, "Generate a draft first.")
-        out = self.drafts_dir(doc)
-        previous = out / f"{doc}.previous.md"
-        base = previous.read_text(encoding="utf-8") if previous.is_file() else ""
-        diff = paragraph_diff(base, (out / f"{doc}.md").read_text(encoding="utf-8"))
+    @staticmethod
+    def build_redline(base: str, current: str, version: int) -> dict:
+        diff = paragraph_diff(base, current)
         items: list[dict] = []
         run: list[dict] = []
 
@@ -1499,11 +1681,86 @@ class Workspace:
         changes = [e["change"] for e in diff]
         counts = {"inserted": changes.count("insert"), "deleted": changes.count("delete")}
         return {
-            "version": manifest["doc_version"],
+            "version": version,
             "has_base": bool(base),
             "counts": {**counts, "tables_edited": edited},
             "items": items,
         }
+
+    def redline(self, actor: str, doc: str) -> dict:
+        """The latest draft against the text it replaced, paragraph by paragraph, as the
+        Word redline shows it. A table whose cells changed keeps its previous rows. Long
+        unchanged runs fold to their first and last three."""
+        self.require_member(actor)
+        self.document(doc)
+        manifest = self.manifest(doc)
+        if manifest is None:
+            raise WorkspaceError(404, "Generate a draft first.")
+        out = self.drafts_dir(doc)
+        previous = out / f"{doc}.previous.md"
+        base = previous.read_text(encoding="utf-8") if previous.is_file() else ""
+        return self.build_redline(
+            base, (out / f"{doc}.md").read_text(encoding="utf-8"), manifest["doc_version"]
+        )
+
+    def version_redline(self, actor: str, doc: str, version: int) -> dict:
+        """Redline for an archived version against v(N-1), with per-section impact reasons."""
+        self.require_member(actor)
+        self.document(doc)
+        history = self.drafts_dir(doc) / "history"
+        md_path = history / f"v{version}.md"
+        mf_path = history / f"v{version}.manifest.json"
+        if not md_path.is_file() or not mf_path.is_file():
+            raise WorkspaceError(404, f"Version v{version} not found.")
+        current = md_path.read_text(encoding="utf-8")
+        manifest = json.loads(mf_path.read_text(encoding="utf-8"))
+        prev_md = history / f"v{version - 1}.md"
+        prev_mf = history / f"v{version - 1}.manifest.json"
+        base = prev_md.read_text(encoding="utf-8") if version > 1 and prev_md.is_file() else ""
+        prev_manifest = (
+            json.loads(prev_mf.read_text(encoding="utf-8"))
+            if version > 1 and prev_mf.is_file()
+            else None
+        )
+        payload = self.build_redline(base, current, version)
+        old_revs = (
+            {a["artifact_id"]: a["revision"] for a in prev_manifest["source_snapshot"]}
+            if prev_manifest
+            else {}
+        )
+        new_revs = {a["artifact_id"]: a["revision"] for a in manifest["source_snapshot"]}
+        with self.database() as db:
+            answer_by = {
+                f"ANS-{r['id']}": r["answered_by"]
+                for r in db.execute(
+                    """SELECT id, answered_by FROM questions
+                       WHERE project_id=? AND answered_by IS NOT NULL""",
+                    (self.project_id,),
+                ).fetchall()
+            }
+        reasons: dict[str, list[str]] = {}
+        for sec in manifest.get("impact", {}).get("sections", []):
+            if sec.get("status") != "stale":
+                continue
+            lines: list[str] = []
+            for c in sec.get("causes", []):
+                aid = c.get("artifact")
+                reason = c.get("reason", "")
+                if aid and aid.startswith("ANS-"):
+                    who = answer_by.get(aid)
+                    lines.append(f"Answer {aid} by {who}" if who else f"Answer {aid}")
+                elif aid and aid.startswith("F-"):
+                    lines.append(f"Finding {aid} approved")
+                elif aid and aid in old_revs and aid in new_revs and old_revs[aid] != new_revs[aid]:
+                    lines.append(f"{aid} revision {old_revs[aid]} → {new_revs[aid]}")
+                elif aid:
+                    lines.append(f"{aid}: {reason.replace('_', ' ')}")
+                else:
+                    lines.append(reason.replace("_", " "))
+            if lines:
+                reasons[sec["id"]] = list(dict.fromkeys(lines))
+        titles = {s["id"]: s.get("title", s["id"]) for s in manifest.get("sections", [])}
+        return {**payload, "reasons": reasons, "section_titles": titles}
 
     def rerender(self, doc: str, markdown: str, manifest: dict, redline: bool = True) -> None:
         out = self.drafts_dir(doc)

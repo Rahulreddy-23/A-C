@@ -63,6 +63,7 @@ const ICON = {
   traceability: 'M4 4.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M12 9.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M4 14.75a1.75 1.75 0 1 0 0-3.5a1.75 1.75 0 1 0 0 3.5M5.5 4l5 3M5.5 12l5-3',
   review: 'M3 2.5h10v11H3zM5.5 8.2l1.8 1.8 3.2-3.5',
   questions: 'M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12M6.2 6.2a1.8 1.8 0 0 1 3.5.6c0 1.2-1.7 1.5-1.7 2.4M8 11.6h.01',
+  changes: 'M8 3.5v4.5l3 2M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12',
   settings: 'M2.5 4.5h11M2.5 11.5h11M10.5 3v3M5.5 10v3',
   moon: 'M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z',
   sun: 'M8 5.25a2.75 2.75 0 1 0 0 5.5a2.75 2.75 0 1 0 0-5.5M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9',
@@ -144,8 +145,8 @@ async function act(button, fn, onError) {
 }
 
 /* shell */
-const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'questions', 'settings'];
-const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', questions: 'Questions', settings: 'Settings'};
+const PROJECT_PAGES = ['overview', 'documents', 'sources', 'azure', 'github', 'traceability', 'review', 'questions', 'changes', 'settings'];
+const PAGE_TITLE = {overview: 'Overview', sources: 'Sources', azure: 'Azure DevOps', github: 'GitHub', traceability: 'Traceability', review: 'Review', questions: 'Questions', changes: 'Changes', settings: 'Settings'};
 // Project pages carry their project in the address (#/p/<project>/<page>/<tab>), so Back,
 // bookmarks and shared links always open the same project.
 function route() {
@@ -202,6 +203,7 @@ function paintRail() {
       navLink('traceability', 'Traceability', 'traceability'),
       navLink('review', 'Review', 'review', open ? h('span', {class: 'mark needs', title: plural(open, 'review blocker'), text: String(open)}) : null),
       navLink('questions', 'Questions', 'questions', qOpen ? h('span', {class: 'mark needs', title: plural(qOpen, 'open question'), text: String(qOpen)}) : null),
+      navLink('changes', 'Changes', 'changes'),
       h('h2', {text: 'Project'}),
       navLink('settings', 'Settings', 'settings'));
   }
@@ -289,7 +291,7 @@ async function render(focus = true) {
   const main = $('main');
   markRail();
   main.replaceChildren(h('div', {class: 'page'}, h('div', {class: 'skeleton', role: 'status', 'aria-label': 'Loading'}, h('i'), h('i'), h('i'), h('i'), h('i'))));
-  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, questions: questionsPage, settings: settingsPage};
+  const pages = {projects: projectsPage, overview: overviewPage, documents: documentPage, sources: sourcesPage, azure: azurePage, github: githubPage, traceability: tracePage, review: reviewPage, questions: questionsPage, changes: changesPage, settings: settingsPage};
   try {
     if (r.pid) {
       if (!ctx.projects.some(p => p.id === r.pid)) await loadProjects();
@@ -1290,6 +1292,60 @@ function questionCard(q) {
     q.about && q.about.length ? h('div', {class: 'sources'}, 'Evidence', q.about.map(id => h('span', {class: 'id', text: id}))) : null,
     q.answered_by ? h('p', {class: 'help', text: (q.status === 'not_applicable' ? 'Marked not applicable' : 'Answered as ANS-' + q.id) + ' by ' + q.answered_by + ' · ' + when(q.answered_at)}) : null,
     controls, cardStatus);
+}
+
+/* changes timeline */
+const EVENT_BADGE = {
+  draft: ['Draft', 'primary'], answers_applied: ['Answers', 'primary'], findings_decided: ['Review', 'primary'],
+  redline: ['Redline', 'ai'], reviewed_upload: ['Reviewed upload', 'warn'], finalized: ['Finalized', 'ok'],
+  azure_fetch: ['Azure DevOps', ''], github_fetch: ['GitHub', ''], approved: ['Approved', 'ok']
+};
+async function changesPage() {
+  const {events} = await api(base() + '/changes');
+  const projectName = ctx.project.details.name || ctx.pid;
+  const title = head('Changes', projectName + ': every fetch, draft update, answer applied, review decision and approval in chronological order.');
+  if (!events.length) return [title, empty('No changes recorded yet', 'Fetch requirements, read a repository or generate a draft to start the project timeline.', link(at('overview'), 'Back to overview', 'btn'))];
+  const byDay = new Map();
+  for (const ev of events) {
+    const day = ev.at ? shortDate(ev.at) : 'Unknown date';
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(ev);
+  }
+  const groups = [...byDay.entries()].map(([day, list]) => section(day, plural(list.length, 'event'),
+    h('ul', {class: 'timeline'}, list.map(ev => timelineRow(ev)))));
+  return [title, ...groups];
+}
+function timelineRow(ev) {
+  const [label, tone] = EVENT_BADGE[ev.kind] || [ev.kind.replaceAll('_', ' '), ''];
+  const slot = h('div', {class: 'tl-detail', hidden: true});
+  let loaded = false;
+  const openBtn = ev.kind === 'draft' && ev.document && ev.version ? btn('Show changes', () => act(openBtn, async () => {
+    if (!slot.hidden) { slot.hidden = true; openBtn.textContent = 'Show changes'; return; }
+    slot.hidden = false;
+    openBtn.textContent = 'Hide changes';
+    if (loaded) return;
+    slot.replaceChildren(h('p', {class: 'muted', text: 'Loading version redline…'}));
+    const data = await api(docRoute(ev.document) + '/redline/' + ev.version);
+    loaded = true;
+    const reasonEntries = Object.entries(data.reasons || {});
+    const reasonBlock = reasonEntries.length ? h('div', {class: 'tl-reasons'},
+      h('h3', {text: 'Why sections changed'}),
+      h('ul', {class: 'rows'}, reasonEntries.map(([secId, items]) => h('li', {},
+        h('strong', {text: data.section_titles?.[secId] || secId}),
+        h('span', {class: 'muted', text: items.join(' · ')}))))) : null;
+    slot.replaceChildren(...[reasonBlock, redlineSection(ev.document, data)].filter(Boolean));
+  }, error => slot.replaceChildren(note(error.message, 'error'))), 'quiet') : null;
+  const timeText = ev.at ? new Date(ev.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+  return h('li', {class: 'tl-item'},
+    h('div', {class: 'tl-head'},
+      h('div', {class: 'tl-main'},
+        h('span', {class: 'badge ' + tone, text: label}),
+        ev.document ? h('span', {class: 'badge', text: SHORT[ev.document] || ev.document.toUpperCase()}) : null,
+        h('span', {class: 'tl-summary', text: ev.summary})),
+      h('div', {class: 'actions'},
+        h('span', {class: 'muted', text: ev.actor + (timeText ? ' · ' + timeText : '')}),
+        openBtn)),
+    slot);
 }
 
 /* sources */

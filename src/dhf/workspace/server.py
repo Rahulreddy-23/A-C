@@ -537,6 +537,8 @@ def make_workspace_server(
                     return self.json(200, workspace.test_github(actor, slot))
                 if step == "check" and slot == "copilot" and self.command == "POST":
                     return self.json(200, workspace.check_copilot(actor))
+            if path == "/changes" and self.command == "GET":
+                return self.json(200, {"events": workspace.timeline(actor)})
             if path == "/questions" and self.command == "GET":
                 return self.json(200, workspace.questions(actor))
             if path == "/questions/apply" and self.command == "POST":
@@ -607,6 +609,8 @@ def make_workspace_server(
                     with lock:
                         job = dict(jobs.get((pid, doc)) or {})
                     return self.json(200, {"job": job, "draft": workspace.draft_state(actor, doc)})
+            if self.command == "GET" and action == "redline" and target and target.isdigit():
+                return self.json(200, workspace.version_redline(actor, doc, int(target)))
             if self.command == "GET" and action == "files" and target:
                 state = workspace.draft_state(actor, doc)
                 suffix = Path(target).suffix

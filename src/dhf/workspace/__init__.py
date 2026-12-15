@@ -1320,7 +1320,7 @@ class Workspace:
         return {"authored": authored, "redraft": other}
 
     def mark_answers_applied(self, doc: str, manifest: dict) -> None:
-        in_manifest = {a["artifact_id"] for a in manifest["source_snapshot"]}
+        in_manifest = {a["artifact_id"] for a in manifest.get("source_snapshot", [])}
         version = manifest["doc_version"]
         with self.database() as db:
             rows = db.execute(
@@ -1636,34 +1636,36 @@ class Workspace:
                 result = generate_document(doc, graph, params, provider, out=out, llm=llm)
                 if manifest is None:
                     self.mark_answers_applied(doc, result["manifest"])
-                    self.archive_version(doc, 1, result["markdown"], result["manifest"])
+                    self.archive_version(doc, 1, result.get("markdown", ""), result["manifest"])
                     self.log_event(
                         doc,
                         "draft",
                         1,
                         actor,
                         {"changed_sections": [], "causes": {}, "redrafted": False},
-                        at=result["manifest"]["generated_at"],
+                        at=result["manifest"].get("generated_at"),
                     )
                     return {"updated": True, "version": 1, "stale": [], "redrafted": False}
                 # A full redraft continues the version line and shows Word what changed.
                 result["manifest"]["doc_version"] = manifest["doc_version"] + 1
                 previous.write_text(old, encoding="utf-8", newline="\n")
-                self.rerender(doc, result["markdown"], result["manifest"])
+                self.rerender(doc, result.get("markdown", ""), result["manifest"])
                 version = result["manifest"]["doc_version"]
                 self.mark_answers_applied(doc, result["manifest"])
-                self.archive_version(doc, version, result["markdown"], result["manifest"])
+                self.archive_version(doc, version, result.get("markdown", ""), result["manifest"])
                 self.log_event(
                     doc,
                     "draft",
                     version,
                     actor,
                     {
-                        "changed_sections": [s["id"] for s in result["manifest"]["sections"]],
+                        "changed_sections": [
+                            s["id"] for s in result["manifest"].get("sections", [])
+                        ],
                         "causes": {},
                         "redrafted": True,
                     },
-                    at=result["manifest"]["generated_at"],
+                    at=result["manifest"].get("generated_at"),
                 )
                 return {"updated": True, "version": version, "stale": [], "redrafted": True}
             markdown = (out / f"{doc}.md").read_text(encoding="utf-8")
@@ -1677,16 +1679,18 @@ class Workspace:
             with_code = {**manifest, "params": {**manifest["params"], **self.knowledge_params()}}
             result = regenerate(graph, with_code, markdown, report, out, llm)
             version = result["manifest"]["doc_version"]
-            causes = {s["id"]: s["causes"] for s in report["sections"] if s["status"] == "stale"}
+            causes = {
+                s["id"]: s.get("causes", []) for s in report["sections"] if s["status"] == "stale"
+            }
             self.mark_answers_applied(doc, result["manifest"])
-            self.archive_version(doc, version, result["markdown"], result["manifest"])
+            self.archive_version(doc, version, result.get("markdown", ""), result["manifest"])
             self.log_event(
                 doc,
                 "draft",
                 version,
                 actor,
                 {"changed_sections": stale, "causes": causes, "redrafted": False},
-                at=result["manifest"]["generated_at"],
+                at=result["manifest"].get("generated_at"),
             )
             return {"updated": True, "version": version, "stale": stale, "redrafted": False}
 

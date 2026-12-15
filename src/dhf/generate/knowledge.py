@@ -30,13 +30,18 @@ def knowledge_evidence(section: dict, pack: dict, graph: dict, db_path: str) -> 
         if here in subjects and nodes.get(peer, {}).get("type", "").endswith(("_req", "_need"))
     }
     linked: dict[str, str] = {}
-    changed = {e["src"]: e["dst"] for e in graph["links"] if e["type"] == "implements"}
+    changed: dict[str, list[str]] = {}
+    for e in graph["links"]:
+        if e["type"] == "implements":
+            changed.setdefault(e["src"], []).append(e["dst"])
     for e in graph["links"]:
         if e["type"] == "implements" and e["dst"] in subjects:
             if nodes.get(e["src"], {}).get("type") == "code_file":
                 linked.setdefault(e["src"], e["dst"])
-        if e["type"] == "changes" and changed.get(e["src"]) in subjects:
-            linked.setdefault(e["dst"], changed[e["src"]])
+        if e["type"] == "changes":
+            for req in changed.get(e["src"], ()):
+                if req in subjects:
+                    linked.setdefault(e["dst"], req)
     terms = list(
         dict.fromkeys(
             word.lower()

@@ -476,3 +476,65 @@ def test_module_level_python_code_is_chunked() -> None:
     texts = [c["text"] for c in built["chunks"] if c["artifact"].endswith("/kestrel/limits.py")]
     assert any("SAFETY_STATES" in t for t in texts)
     assert any("def check_limit" in t for t in texts)
+
+
+def test_commit_naming_multiple_requirements_feeds_all_of_them(tmp_path) -> None:
+    graph, path = indexed(tmp_path)
+    # COMMIT:kestrel-dev/pump@c1aaaaa implements both SRS-012 and SRS-013 (via AB#1012, AB#1013).
+    # Create a dedicated code file linked ONLY via a commit naming both SRS-021 and SRS-030.
+    req1 = next(a for a in graph["artifacts"] if a["id"] == "SRS-021")
+    req2 = next(a for a in graph["artifacts"] if a["id"] == "SRS-030")
+    code = next(a for a in graph["artifacts"] if a["type"] == "code_file")
+    commit_art = {
+        "id": "COMMIT:kestrel-dev/pump@deadbee",
+        "type": "code_change",
+        "title": "Address AB#1021 and AB#1030",
+        "body": "AB#1021 AB#1030",
+        "attributes": {"repo": REPO, "kind": "commit", "sha": "deadbee" + "0" * 33},
+        "source": {
+            "system": "git",
+            "url": "https://github.com/kestrel-dev/pump/commit/deadbee",
+            "native_id": "kestrel-dev/pump@deadbee",
+            "revision": "deadbee",
+            "retrieved_at": AT,
+        },
+    }
+    mini = validate_graph(
+        {
+            "artifacts": [req1, req2, code, commit_art],
+            "links": [
+                {
+                    "src": commit_art["id"],
+                    "dst": req1["id"],
+                    "type": "implements",
+                    "origin": "explicit",
+                    "evidence": "commit",
+                },
+                {
+                    "src": commit_art["id"],
+                    "dst": req2["id"],
+                    "type": "implements",
+                    "origin": "explicit",
+                    "evidence": "commit",
+                },
+                {
+                    "src": commit_art["id"],
+                    "dst": code["id"],
+                    "type": "changes",
+                    "origin": "explicit",
+                    "evidence": "changed",
+                },
+            ],
+        }
+    )
+    sec = {
+        "id": "s",
+        "title": "Nothing matching title",
+        "knowledge": {"code": True, "max_chunks": 4},
+    }
+    for req in (req1, req2):
+        found = knowledge_evidence(sec, {"facts": {}, "evidence": [req]}, mini, path)
+        assert any(
+            a["id"] == code["id"] and a["attributes"]["context"] == f"linked to {req['id']}"
+            for a in found
+        )

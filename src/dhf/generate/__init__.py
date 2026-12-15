@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import ValidationError
 
 from dhf.config import setting
+from dhf.generate.knowledge import KNOWLEDGE_PARAM, knowledge_evidence
 from dhf.generate.validator import ID_PATTERN, validate_claims
 from dhf.graph.queries import fingerprint, prompt_pack, query
 from dhf.llm import LLM, BudgetExceeded, canonical
@@ -413,19 +414,42 @@ def finish_section(
 
 
 def section_pack(section: dict, graph: dict, params: dict) -> dict:
-    return (
-        query(
-            graph,
-            section["query"],
-            {
-                **params,
-                **section.get("query_params", {}),
-                **({"entity": section["entity"]} if "entity" in section else {}),
-            },
-        )
-        if section["mode"] != "human"
-        else {"facts": {}, "evidence": []}
+    if section["mode"] == "human":
+        return {"facts": {}, "evidence": []}
+    index = params.get(KNOWLEDGE_PARAM)
+    params = {k: v for k, v in params.items() if k != KNOWLEDGE_PARAM}
+    pack = query(
+        graph,
+        section["query"],
+        {
+            **params,
+            **section.get("query_params", {}),
+            **({"entity": section["entity"]} if "entity" in section else {}),
+        },
     )
+    if index and section["mode"] == "ai":  # opted-in sections also get repository code
+        known = {a["id"] for a in pack["evidence"]}
+        found = knowledge_evidence(section, pack, graph, index)
+        pack = {
+            **pack,
+            "evidence": [*pack["evidence"], *(a for a in found if a["id"] not in known)],
+        }
+    return pack
+
+
+def fit_code_context(model_pack: dict, pack: dict, budget: int) -> dict:
+    """Repository code (ADR-053) only fills the room the section's own evidence leaves, so it
+    never truncates or splits the evidence the section is about."""
+    extra = {a["id"] for a in pack["evidence"] if a["attributes"].get("context")}
+    if not extra:
+        return model_pack
+    own = [a for a in model_pack["evidence"] if a["id"] not in extra]
+    kept: list[dict] = []
+    for item in (a for a in model_pack["evidence"] if a["id"] in extra):
+        trial = {**model_pack, "evidence": [*own, *kept, item]}
+        if max(estimate_tokens(canonical(trial)), estimate_tokens(json.dumps(trial))) <= budget:
+            kept.append(item)  # a later, smaller item may still fit after a large one
+    return {**model_pack, "evidence": [*own, *kept]}
 
 
 def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
@@ -437,7 +461,7 @@ def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
         - 512
     )
     reduction = {"reduced": False}
-    model_pack = prompt_pack(pack)
+    model_pack = fit_code_context(prompt_pack(pack), pack, budget)
     if section.get("synthesis"):
         model_pack, reduction = reduce_synthesis(model_pack, pack, budget)
         chunks = [model_pack]
@@ -541,7 +565,7 @@ def assemble(spec: dict, graph: dict, params: dict, sections: list[dict], contex
             }
             for a in graph["artifacts"]
         ],
-        "params": params,
+        "params": {k: v for k, v in params.items() if k != KNOWLEDGE_PARAM},  # no local path
         "sections": sections,
         "component_set": sorted(
             {

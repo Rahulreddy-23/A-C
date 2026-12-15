@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from dhf.config import setting
 from dhf.llm import LLM
-from dhf.render.explorer import create_explorer
+from dhf.render.explorer import create_explorer, evidence_findings, explorer_payload
 from dhf.serve import LocalServer, LoopbackHandler
 from dhf.trace import results_summary
 from dhf.workspace import Workspace, github
@@ -30,6 +30,7 @@ from dhf.workspace.sources import (
     ConnectionInput,
     GitHubTokenInput,
     ProjectInput,
+    RepoInput,
     WorkspaceError,
     now,
 )
@@ -427,6 +428,14 @@ def make_workspace_server(
                         "provenance": provenance,
                     },
                 )
+            if self.command == "GET" and path == "/traceability/graph":
+                graph = workspace.project_graph(actor)
+                manifests = [
+                    m for d in workspace.documents(actor) if (m := workspace.manifest(d["type"]))
+                ]
+                findings, blind, _ = evidence_findings(graph, manifests)
+                view = explorer_payload(graph, findings, [], [], {"not_assessable": blind})
+                return self.json(200, {k: view[k] for k in ("nodes", "links", "chains")})
             if self.command == "GET" and path in ("/dashboard", "/traceability", "/review"):
                 return self.json(200, self.view(workspace, actor, path[1:]))
             if self.command == "GET" and path == "/settings":
@@ -502,6 +511,19 @@ def make_workspace_server(
                     signed_in = bool(tokens.get(actor))
                 workspace.set_ai_provider(actor, str(provider), signed_in)
                 return self.json(200, ai_settings(workspace, actor))
+            repo = re.fullmatch(r"/github/repos(?:/([\w.-]+/[\w.-]+?)(/fetch)?)?", path)
+            if repo:
+                name, fetch = repo.groups()
+                if name is None and self.command == "GET":
+                    return self.json(200, {"repos": workspace.repos(actor)})
+                if name is None and self.command == "POST":
+                    change = RepoInput.model_validate(self.json_body())
+                    return self.json(200, workspace.add_repo(actor, change))
+                if name and fetch and self.command == "POST":
+                    return self.json(200, workspace.fetch_repo(actor, name))
+                if name and not fetch and self.command == "DELETE":
+                    workspace.remove_repo(actor, name)
+                    return self.json(200, {"removed": name})
             github = re.fullmatch(r"/github/(copilot|repositories)(?:/(test|check))?", path)
             if github:
                 slot, step = github.groups()

@@ -16,6 +16,7 @@ ArtifactType = Literal[
     "soup",
     "adr",
     "code_change",
+    "code_file",
     "test_case",
     "test_run",
     "test_result",

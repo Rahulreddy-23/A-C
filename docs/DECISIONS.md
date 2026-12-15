@@ -430,3 +430,22 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - The allowance is GitHub's count, read at Check Copilot, not live. The app's own credit cap still applies on top.
   - Reading the allowance opens a second Copilot session per check.
 
+## ADR-053 — GitHub repositories as a cited knowledge base (2026-12-15)
+
+- **Context:** The owner wants the repository token used as a knowledge base, "as accurate as possible", and the code trace graph back. ADR-047 did not adopt a GitHub connector; code evidence came only from the Azure DevOps repository.
+- **Decision:**
+  - A project lists repositories (owner/name, optional branch and folders). **Read** pins the branch head and reads that commit's tarball, the last 365 days of commits and the merged pull requests, with GET requests only. The archive redirect is followed by a client that sends no token. Caps live in `specs/github_mapping.yaml`.
+  - Each source file becomes a `code_file` artifact (`CODE:<repo>/<path>`) with symbols, language, the blob SHA as its revision and a GitHub link pinned to the commit. Markdown becomes document sections; a file in an ADR folder becomes one `adr`. Commits and merged pull requests become `code_change`.
+  - **Links are explicit only.** A code comment links when a keyword introduces the ID (`Implements: SRS-012`). `AB#<n>` counts in commit messages, pull request titles, bodies and branch names, after URLs are removed. A GitHub commit link on an Azure DevOps item counts by SHA; a pull request link counts by number only when the project has one repository. Links resolve when the graph is built, so requirements fetched later still link. Unknown IDs and unmerged pull requests are reported, never linked. Commits and pull requests that link nothing are dropped.
+  - Text is redacted (Azure PATs and both GitHub tokens) before it is stored. Search chunks go to `<project>/knowledge.sqlite` (FTS5).
+  - Sections that opt in (`knowledge: {code: true}` in the template spec) receive linked code first and search matches second, at most eight chunks, with a quarter of the budget kept for search. The index path travels in the draft params as `knowledge_db` and is removed from packs and manifests. The code reaches the model as cited evidence; the prompts are unchanged.
+  - **Traceability → Graph** shows one artifact and what traces to it in columns by kind, including Code, with an inspector for the source link, revision, excerpt and the evidence of each link.
+- **Consequences:**
+  - Supersedes ADR-047's "not adopted: GitHub connector" for repositories (read-only). SharePoint and the rest stay not adopted.
+  - Repository code is company evidence: it reaches only the cleared Copilot account, like every other input.
+  - Code the authors did not tag does not link. AI-suggested links become questions in the next PR.
+  - Changing the repositories marks drafts stale through the graph fingerprint. Reading again marks stale only what changed: a file's content and its blob SHA, not the commit it was read at.
+  - Code context fills only the prompt room the section's own evidence leaves; it never truncates that evidence.
+  - Requirements whose Azure DevOps item carries GitHub links change once, at the first fetch after this update, so drafts citing them go stale once. The links are never sent to the model.
+  - Reading, removing and drafting take turns on the project lock, so a draft never sees half a read and a removed repository leaves no evidence or index rows behind.
+

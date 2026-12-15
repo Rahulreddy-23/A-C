@@ -708,3 +708,41 @@ Deviations: `Frontend Proj/` (an untracked reference app) is excluded from local
 
 Known issues: none new. Pending live verification: Check Copilot against a real Copilot account in the workspace (the allowance call itself was verified live from the command line).
 
+### GitHub knowledge base and code trace graph — 2026-12-15
+
+The second of three PRs (ADR-053). The repository token now reads repositories into cited evidence, and Traceability opens on a graph that includes code.
+
+- **Read a repository:** GitHub → Repositories → add `owner/name` (optional branch and folders) → **Read now**. The report lists files read, doc sections, commits, pull requests, links made, skipped files by reason, caps reached, secrets removed and GitHub's remaining rate limit, with the unknown IDs and unmerged pull requests underneath.
+- **Explicit links only:** `Implements: <ID>` comments, `AB#<n>` in commit messages, merged pull requests and branch names, and GitHub commit links on Azure DevOps items. Links resolve against the project's requirements when the graph is built.
+- **AI context:** SAD and SDD structure and behaviour sections get linked code first, then search matches, as cited evidence.
+- **Graph:** one artifact and what traces to it, by kind, with Direct links or the whole trace chain, search, and an inspector showing the source, revision, excerpt and the evidence for each link. The SSO row on the token card now reports the last repository read.
+
+Acceptance evidence:
+
+```text
+uv run pytest -q  →  248 passed in 178.25s (0:02:58)   (after the review fixes below)
+uv run ruff check --extend-exclude='Frontend Proj' .  →  All checks passed!
+uv run ruff format --check --extend-exclude='Frontend Proj' .  →  153 files already formatted
+uv run pytest -q tests/test_knowledge.py -k precision  →  1 passed (precision and recall 1.0 on the fictional fixture repository)
+```
+
+Browser checks (synthetic Kestrel project, scratch copy, GitHub mocked, no network; 1440 × 900 light and dark, and 760 px):
+- **Repository read:** 6 files read, 9 links to requirements, 2 unknown IDs; the card showed `main at c0ffee0`, skipped files by reason (2 not source, 1 binary, 1 vendored, 1 too large), 1 secret removed and the rate limit. The SSO row read "A repository read with this token worked."
+- **Graph:** searching a requirement showed it with its source file and the commit linked through the Azure DevOps ArtifactLink; the inspector gave each link's evidence (`kestrel/alarm_latch.py:2: # Implements: AB#1012, AB#1013` and "Azure DevOps link on ADO-1013").
+- **Scale:** the graph payload for 4,600 synthetic artifacts built in 0.26 s; the page draws at most 120 cards around one artifact.
+- Impeccable detector: no findings on `styles.css` and `app.js`.
+
+Final review fixes (each with a test that failed first):
+- Code context no longer truncates the section's own evidence: it uses only the room left in the prompt.
+- Reading again at a new commit leaves unchanged files current (the commit and branch moved out of the hashed attributes).
+- IDs never match inside longer tokens (`RUN-5` is not `UN-5`, `XSRS-12` is not `SRS-12`).
+- GitHub links on Azure DevOps items never reach the model.
+- Removing a repository during a read is refused cleanly and leaves no evidence; reads, removals and drafts share the project lock.
+- The search index opens read-only from a folder whose name contains `#`, and removed text is overwritten.
+- A test now proves the manifest never stores the index path.
+- Keyboard focus stays on the chosen graph card (checked in the browser).
+
+Deviations: the graph uses fixed columns by kind with native scrolling instead of the evidence explorer's layered layout and zoom; the full explorer remains under **Open evidence explorer**. Spec §6.4 asked for the ported renderer with zoom and keyboard pan: the owner should confirm this choice.
+
+Known issues: code the authors did not tag does not link; suggested links arrive with the AI questions in the next PR. Pending live verification: reading a real GitHub repository with a real token (tests use mocked GitHub only).
+

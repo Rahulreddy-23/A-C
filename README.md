@@ -134,8 +134,8 @@ It opens on **Projects**: one row per project and one cell per document (SAD, SD
 | **Documents** | For SAD, SDD, SSTR, DRR and sFMEA, five steps: Inputs, Evidence, Draft, Review, Approve. Read what changed since the last version in the browser, or download Word with tracked changes. DRR collects inputs only for now. |
 | **Sources** | Every uploaded file, by document, with the secrets redacted from it. |
 | **Azure DevOps** | The project's read-only connection and PAT. |
-| **GitHub** | The Copilot token for AI drafting and the repository token for code, with their checks, expiry and GitHub's monthly Copilot allowance. GitHub is only read. |
-| **Traceability** | Check requirements, design, code, verification and risk coverage in a filterable RTM, gaps grouped by what is missing, and the trace graph. Export the RTM as CSV. |
+| **GitHub** | The Copilot token for AI drafting and the repository token for code, with their checks, expiry and GitHub's monthly Copilot allowance. Under **Repositories**, add `owner/name` and select **Read now**: code, docs, commits and merged pull requests become cited evidence at one pinned commit. GitHub is only read. |
+| **Traceability** | **Graph** shows one requirement, file or test and everything that traces to it, code included; select a card to see its source and why each link exists. Check coverage in a filterable RTM and gaps grouped by what is missing. Export the RTM as CSV. |
 | **Review** | Accept or reject AI suggestions one at a time or in bulk with one rationale, write the sections only people can write, see tracked changes, and record the eQMS approval. |
 | **Settings** | Choose Offline rules or GitHub Copilot for drafting, see the credits left, and edit or archive the project. |
 
@@ -149,6 +149,16 @@ Each input accepts multiple files, including multiple existing SDDs. Word `.docx
   - When the design documents do not state one, add a **Safety classification** CSV with `Item` (unit or component ID or title) and `Safety class` (`A`, `B` or `C`) columns.
   - The file fills only classes the evidence does not state, and a unit's own class wins over its component's.
   - Drafting stops and names the units still missing a class; it never guesses.
+
+### Code from GitHub
+
+Code links to a requirement only where a person wrote the ID, so every link can be checked:
+
+- a comment such as `# Implements: SRS-012` in the file;
+- `AB#1013` in a commit message, a merged pull request or its branch name;
+- a GitHub commit link on the Azure DevOps work item.
+
+For example, a commit "Latch unsafe alarms AB#1013" links that commit to work item 1013, and the files it changed join the AI context of sections about 1013. IDs that name no requirement and pull requests not merged yet are listed under the repository, not linked. Folders such as `node_modules`, binaries and very large files are skipped and counted. Sections of the SAD and SDD that describe structure and behaviour receive the linked code, plus a few search matches, as cited evidence.
 
 ### Keeping drafts current
 

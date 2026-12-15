@@ -50,6 +50,9 @@ sections:
 - id: architecture_overview
   title: Architecture overview
   mode: ai
+  knowledge:  # repository code as cited context (ADR-053)
+    code: true
+    max_chunks: 8
   query: runtime_view
   prompt: design.architecture@2
   allowed_kinds:
@@ -73,6 +76,9 @@ sections:
 - id: component_responsibility
   title: Component design
   mode: ai
+  knowledge:  # repository code as cited context (ADR-053)
+    code: true
+    max_chunks: 8
   query: component_design
   prompt: design.component@2
   allowed_kinds:
@@ -143,6 +149,9 @@ sections:
 - id: runtime
   title: Runtime and deployment view
   mode: ai
+  knowledge:  # repository code as cited context (ADR-053)
+    code: true
+    max_chunks: 8
   query: runtime_view
   prompt: design.runtime@2
   allowed_kinds:

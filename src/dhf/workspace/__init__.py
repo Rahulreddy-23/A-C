@@ -600,19 +600,25 @@ class Workspace:
         self.require_member(actor)
         values = change.validated()
         with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT repo FROM github_repos WHERE project_id=? AND lower(repo)=lower(?)",
+                (self.project_id, values["repo"]),
+            ).fetchone()
+            target_repo = existing["repo"] if existing else values["repo"]
             db.execute(
                 """INSERT INTO github_repos(project_id, repo, branch, paths, added_at)
                    VALUES (?,?,?,?,?) ON CONFLICT(project_id, repo) DO UPDATE SET
                    branch=excluded.branch, paths=excluded.paths""",
                 (
                     self.project_id,
-                    values["repo"],
+                    target_repo,
                     values["branch"],
                     json.dumps(values["paths"]),
                     now(),
                 ),
             )
-        return values
+        return {**values, "repo": target_repo}
 
     def remove_repo(self, actor: str, repo: str) -> None:
         self.require_member(actor)
@@ -721,9 +727,33 @@ class Workspace:
             if still is None:
                 raise WorkspaceError(409, f"{repo} was removed while it was being read.")
             if name != repo:  # GitHub's own spelling of owner/name becomes the key
+                collision = db.execute(
+                    """SELECT repo FROM github_repos
+                       WHERE project_id=? AND lower(repo)=lower(?) AND repo!=?""",
+                    (self.project_id, name, repo),
+                ).fetchone()
+                if collision is not None:
+                    db.execute(
+                        "DELETE FROM github_repos WHERE project_id=? AND repo=?",
+                        (self.project_id, repo),
+                    )
+                    if collision["repo"] != name:
+                        db.execute(
+                            "UPDATE github_repos SET repo=? WHERE project_id=? AND repo=?",
+                            (name, self.project_id, collision["repo"]),
+                        )
+                        db.execute(
+                            "DELETE FROM knowledge_fetches WHERE project_id=? AND repo=?",
+                            (self.project_id, collision["repo"]),
+                        )
+                else:
+                    db.execute(
+                        "UPDATE github_repos SET repo=? WHERE project_id=? AND repo=?",
+                        (name, self.project_id, repo),
+                    )
                 db.execute(
-                    "UPDATE github_repos SET repo=? WHERE project_id=? AND repo=?",
-                    (name, self.project_id, repo),
+                    "DELETE FROM knowledge_fetches WHERE project_id=? AND repo=?",
+                    (self.project_id, repo),
                 )
             db.execute(
                 """INSERT OR REPLACE INTO knowledge_fetches

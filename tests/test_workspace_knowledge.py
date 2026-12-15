@@ -283,3 +283,25 @@ def test_removed_repository_text_is_overwritten(workspace) -> None:
     assert b"def latched_7" in path.read_bytes()
     workspace.remove_repo("owner", REPO)
     assert b"def latched_" not in path.read_bytes()
+
+
+def test_renamed_repository_does_not_collide_or_500(workspace) -> None:
+    # Adding different casings updates the existing entry rather than colliding.
+    workspace.add_repo("owner", RepoInput(repo="Kestrel-Dev/Pump"))
+    workspace.add_repo("owner", RepoInput(repo="kestrel-dev/pump"))
+    assert len(workspace.repos("owner")) == 1
+    # Adding both old and new names before a transfer/rename must merge cleanly on fetch.
+    workspace.add_repo("owner", RepoInput(repo="old-org/pump"))
+    with respx.mock(assert_all_called=False) as wire:
+        github(wire)
+        wire.get("https://api.github.com/repos/old-org/pump").respond(
+            200,
+            json={
+                "full_name": REPO,
+                "default_branch": "main",
+                "html_url": f"https://github.com/{REPO}",
+            },
+        )
+        fetched = workspace.fetch_repo("owner", "old-org/pump")
+    assert fetched["repo"] == REPO
+    assert [r["repo"] for r in workspace.repos("owner")] == [REPO]

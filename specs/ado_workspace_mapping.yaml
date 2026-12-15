@@ -6,6 +6,7 @@ work_item_types:
   Issue: software_req
   System Requirement: system_req
   Software Requirement: software_req
+  Specification: software_req
   Test Case: test_case
   Bug: defect
   Risk: hazard

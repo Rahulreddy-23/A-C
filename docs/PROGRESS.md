@@ -766,3 +766,39 @@ node --check specs/render/workspace/app.js  →  OK (exit 0)
 ```
 
 Known issues / left for review: interactive browser checks at 1440/760 light/dark and final leak scan/push/PR are left for review.
+
+
+### AI review of existing documents; drafting removed from the workspace — 2026-12-15
+
+ADR-055. The owner asked for existing documents only, real AI edits instead of template patches, and a working PAT fetch.
+
+- **Existing documents only:** the "Write a draft | Review an existing document" switch, the overview's review-work panel and the rail's Review link are gone. Every document page is Inputs → Requirements → AI review → Redline → Finalize.
+- **AI review:** `review.edits@1` / `edits.v1` and `src/dhf/review/ai.py`. Copilot proposes edits that quote the document; code drops any edit whose quote is short or not found exactly once, that cites an ID outside the evidence it was sent, or that writes a number not in the part or its cited evidence. Kept edits are `AI-NNN` findings with reason, kind, confidence and evidence; reruns replace only undecided AI findings. The reviewed document is never its own evidence, and version-history/approval sections are skipped on both sides.
+- **Rule findings comment only** (no template prose), with one summary comment each for missing and partial coverage; they are recomputed against current evidence on every load and keep decisions on unchanged findings.
+- **Default provider Copilot** in the workspace; with Offline rules the AI review is refused with a pointer to Settings.
+- **PAT fetch fixed:** a Test connection could pass while the fetch failed with "PAT rejected", because the fetch also read ADO Git from a leftover `ADO_DEVICE_REPO` and the PAT had no Code scope. Workspace fetches no longer read ADO Git. `Specification` work items map to software requirements, and the document-facing ID field is detected from the fetched items.
+- **Redline placement** matches quotes on whitespace-collapsed text (Word's no-break spaces made one real edit unplaceable) and can insert a paragraph after a quoted sentence.
+
+Live evidence (owner's real project on this Mac, Copilot account cleared in local `.env`; nothing from it is committed):
+
+```text
+Azure DevOps: Test connection OK; Fetch → 43 work items as software requirements (document IDs detected)
+SDD (47K characters, 69 headings, 37 tables): AI review with Copilot (fusion:standard)
+  run 1: 4 of 4 parts reviewed, 13 edits proposed, 4 dropped (unknown ID in text ×2, unknown citation, quote not unique)
+         one proposed edit commented on Version History using another document's version history → fixed (admin sections skipped)
+  run 2: 4 of 4 parts reviewed, 13 edits proposed, 4 dropped (no change, unknown citation, quote not in document, unknown ID in text); none in Version History
+Redline v1: 14 of 15 approved findings placed; not placed: one edit whose sentence has a narrow no-break space in Word → fixed
+Redline v2: 15 of 15 placed · 10 insertions · 8 deletions · 15 comments
+Finalize (on a throwaway copy of the workspace): reviewed copy recognised as the same document; final copy 0 insertions, 0 deletions, 0 comments; no plaintext .docx left
+```
+
+Acceptance evidence:
+
+```text
+uv run pytest -q  →  299 passed in 185.70s (0:03:05)
+uv run ruff check . --extend-exclude "Frontend Proj"  →  All checks passed!
+uv run ruff format --check . --extend-exclude "Frontend Proj"  →  163 files already formatted
+node --check specs/render/workspace/app.js  →  OK
+```
+
+Known issues: the AI review's run summary ("proposed N edits from M parts") is kept in memory, so it disappears from the page after a server restart; the findings themselves persist. Edits are only as good as the evidence: with no requirement items that share words with a part, the model can only flag wording and consistency. Pending live verification: SAD (24 MB) and SSTR reviews with Copilot.

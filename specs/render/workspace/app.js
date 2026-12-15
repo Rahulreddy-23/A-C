@@ -27,7 +27,7 @@ const GLOSSARY = {
   wiql: {term: 'WIQL', meaning: 'Azure DevOps\'s query language. Use it only if you already have a query written. e.g. SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = \'Kestrel\'.'}
 };
 const STAGE = {
-  no_inputs: ['No inputs yet', 'muted'], inputs_ready: ['Ready to draft', ''], draft: ['Needs review', 's-warn'],
+  no_inputs: ['No inputs yet', 'muted'], inputs_ready: ['Ready to review', ''], draft: ['Needs review', 's-warn'],
   in_review: ['In review', 's-warn'], ready: ['Ready for approval', 's-ok'], approved: ['Approved', 's-ok']
 };
 const REASON = {
@@ -299,7 +299,7 @@ function docMark(d) {
   const title = label + (d.version ? ' · draft v' + d.version : '') + (d.blockers ? ' · ' + plural(d.blockers, 'review blocker') : '') + (d.stage === 'approved' && d.approval ? ' · ' + d.approval : '');
   if (d.stage === 'approved') return ['v' + d.version + ' approved', 'ok', title, label];
   if (d.version) return ['v' + d.version + (d.blockers ? ' · ' + d.blockers : ''), d.blockers ? 'needs' : '', title, label];
-  return [d.future ? 'Inputs only' : d.stage === 'inputs_ready' ? 'Ready to draft' : 'No inputs', '', title, label];
+  return [d.future ? 'Inputs only' : d.stage === 'inputs_ready' ? 'Ready to review' : 'No inputs', '', title, label];
 }
 const BACK = 'M10 3L5 8l5 5';
 const navLink = (path, label, glyph, extra = null) => h('a', {href: at(path), 'data-route': path}, icon(ICON[glyph], 16), h('span', {class: 'grow', text: label}), extra);
@@ -316,7 +316,6 @@ function paintRail() {
   } else {
     const d = ctx.project.details, profile = ctx.session.profile.documents;
     const docs = Object.fromEntries(ctx.project.documents.map(x => [x.type, compact(x)]));
-    const open = Object.values(docs).reduce((n, x) => n + x.blockers, 0);
     const qOpen = ctx.questions?.counts?.open || 0;
     $('rail').replaceChildren(
       h('a', {href: '#/projects', class: 'back'}, icon(BACK, 14), 'All projects'),
@@ -334,7 +333,6 @@ function paintRail() {
       navLink('github', 'GitHub', 'github', githubMark()),
       h('h2', {text: 'Work'}),
       navLink('traceability', 'Traceability', 'traceability'),
-      navLink('review', 'Review', 'review', open ? h('span', {class: 'mark needs', title: plural(open, 'review blocker'), text: String(open)}) : null),
       navLink('questions', 'Questions', 'questions', qOpen ? h('span', {class: 'mark needs', title: plural(qOpen, 'open question'), text: String(qOpen)}) : null),
       navLink('changes', 'Changes', 'changes'),
       h('h2', {text: 'Project'}),
@@ -369,7 +367,7 @@ function paintTop() {
   const name = copilot ? 'Copilot' + (p.ai_login ? ' · @' + p.ai_login : '') : AI_NAME[p.provider] || p.provider;
   const main = copilot ? allowanceMain(copilotRow()?.checked.copilot?.allowance) : null;
   chip.href = at('settings/ai');
-  chip.title = 'AI drafting: ' + name + (main ? '. ' + allowanceText(main) : '') + '. Change it in Settings.';
+  chip.title = 'AI review: ' + name + (main ? '. ' + allowanceText(main) : '') + '. Change it in Settings.';
   const low = main && !main.unlimited && main.left <= main.included * 0.1;
   chip.replaceChildren(...[icon(ICON.spark, 14), h('span', {text: 'AI · '}), name,
     main && !main.unlimited ? h('span', {class: 'chip-count' + (low ? ' low' : ''), text: main.left.toLocaleString() + ' left'}) : null].filter(Boolean));  // replaceChildren would print null
@@ -475,7 +473,7 @@ async function render(focus = true) {
 }
 function needsRelease() {
   if (ctx.project?.details.release) return null;
-  return h('p', {class: 'note warn', role: 'status', style: 'margin-bottom:16px'}, 'Set the project release before drafting. ', h('a', {href: at('settings/project'), text: 'Edit project details'}));
+  return h('p', {class: 'note warn', role: 'status', style: 'margin-bottom:16px'}, 'Set the project release before reviewing. ', h('a', {href: at('settings/project'), text: 'Edit project details'}));
 }
 
 /* overview */
@@ -485,11 +483,10 @@ async function overviewPage() {
   const total = r.user_need + r.system_req + r.software_req;
   const subject = data.subject === 'system_req' ? 'system requirement' : 'software requirement';
   const meta = [d.product, d.version && 'Version ' + d.version, d.release && 'Release ' + d.release].filter(Boolean).join(' · ');
-  const title = head(d.name || ctx.pid, meta || 'Project overview: track document stages, coverage and open review work.', total ? link(at('traceability/graph'), 'Open trace graph') : null, link(at('review'), 'Review work', 'btn primary'));
+  const title = head(d.name || ctx.pid, meta || 'Project overview: track document stages, coverage and open review work.', total ? link(at('traceability/graph'), 'Open trace graph') : null);
   const banner = finishSetupBanner();
-  if (!total) return [title, banner, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sad/inputs'), 'Add document inputs')), connectionsSection()];
+  if (!total) return [title, banner, needsRelease(), documentCards(), empty('No evidence yet', 'Connect Azure DevOps under Inputs, or open a document and add its input files. Coverage, results and review work appear here as soon as evidence exists.', link(at('azure'), 'Connect Azure DevOps', 'btn primary'), link(at('documents/sdd'), 'Review a document')), connectionsSection()];
   const res = data.results;
-  const work = data.review;
   const gaps = data.gaps.reduce((n, g) => n + g.count, 0);
   const t = data.traceability;
   const left = h('div', {},
@@ -500,11 +497,7 @@ async function overviewPage() {
     section('Gaps', plural(gaps, 'finding'), table(['Kind', h('th', {scope: 'col', class: 'r', text: 'Findings'})], data.gaps.map(g => h('tr', {},
       h('td', {}, h('a', {href: at('traceability/gaps'), text: g.label})), h('td', {class: 'r num ' + (g.count ? 's-warn' : 's-ok'), text: String(g.count)}))))));
   const right = h('div', {},
-    section('Review work', plural(work.suggestions + work.sections + work.rejections, 'item') + ' open', h('ul', {class: 'rows'},
-      [['AI suggestions to decide', work.suggestions, at('review')], ['Sections to write', work.sections, at('review/queue')], ['Validator rejections to acknowledge', work.rejections, at('review/queue')], ['Sections redrafted after an evidence change', work.stale, at('review/changes')]]
-        .map(([label, n, href], i) => h('li', {}, h('a', {href, text: label}), n && i < 3 ? h('span', {class: 'badge needs', text: String(n)}) : h('span', {class: 'num muted', text: String(n)}))))),
     section('Completeness', null, h('ul', {class: 'rows'},
-      h('li', {}, h('span', {text: 'Documentation'}), h('span', {class: 'num', title: 'Drafted sections clear of review blockers', text: data.documentation.sections ? pct(data.documentation.percent) + ' · ' + data.documentation.complete_sections + '/' + data.documentation.sections + ' sections' : 'no drafts'})),
       h('li', {}, h('span', {text: 'Traceability'}), h('span', {class: 'num', text: t.percent === null ? 'not assessable' : pct(t.percent) + ' · ' + t.complete + '/' + t.total + ' ' + (t.levels.length === 2 ? 'allocated and verified' : t.levels[0] === 'verification' ? 'verified' : 'allocated')})))),
     connectionsSection(),
     section('Provenance', null, h('dl', {class: 'kv'}, provenanceRows())));
@@ -519,9 +512,9 @@ const SETUP_STEPS = [
   {key: 'requirements', title: 'Where your requirements come from', optional: true,
     what: 'Choose where this app reads your requirements, tests and existing files.',
     why: 'Every statement in a generated document must trace back to a real source so reviewers can audit it.'},
-  {key: 'ai', title: 'AI drafting', optional: true,
-    what: 'Connect a GitHub Copilot token if you want AI to draft prose around your evidence.',
-    why: 'Without it the app still drafts, using offline rules only, and every statement still needs a source.'},
+  {key: 'ai', title: 'AI review', optional: true,
+    what: 'Connect GitHub Copilot so AI can review your existing documents against the evidence.',
+    why: 'Copilot proposes exact, cited edits; you approve each before it becomes a tracked change. Without it only the rule checks run.'},
   {key: 'code', title: 'Code from GitHub', optional: true,
     what: 'Connect a GitHub repository so source files, commits and pull requests become cited evidence.',
     why: 'Code that names a requirement (e.g. # Implements: SRS-012) gets linked to it automatically.'},
@@ -672,7 +665,7 @@ async function setupPage(sub) {
     const checklist = [
       {key: 'project', label: 'Project details', detail: d.name && d.release ? d.name + ' · Release ' + d.release : 'Name and release missing', laterLabel: 'Settings', laterHref: at('settings/project')},
       {key: 'requirements', label: 'Requirements', detail: p.fetched_at ? 'Read from Azure DevOps (' + when(p.fetched_at) + ')' : p.uploads ? plural(p.uploads, 'file') + ' uploaded' : 'Not connected yet', laterLabel: 'Azure DevOps', laterHref: at('azure')},
-      {key: 'ai', label: 'AI drafting', detail: rows.copilot?.mask ? 'GitHub Copilot token saved' : 'Using offline rules', laterLabel: 'GitHub', laterHref: at('github')},
+      {key: 'ai', label: 'AI review', detail: rows.copilot?.mask ? 'GitHub Copilot token saved' : 'Using offline rules', laterLabel: 'GitHub', laterHref: at('github')},
       {key: 'code', label: 'Code from GitHub', detail: repos.some(r => r.fetched) ? plural(repos.filter(r => r.fetched).length, 'repository', 'repositories') + ' read' : repos.length ? plural(repos.length, 'repository', 'repositories') + ' added (not read yet)' : 'No repositories connected', laterLabel: 'GitHub', laterHref: at('github')}
     ];
     const profile = ctx.session.profile;
@@ -686,7 +679,7 @@ async function setupPage(sub) {
         h('span', {class: 'code'}, docCode(doc.type), h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
         h('span', {class: 'title', text: doc.title}),
         h('span', {class: 'setup-doc-needs', text: 'Needs: ' + needs}),
-        h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not drafted'})));
+        h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not reviewed'})));
     }));
     body = [
       section('Setup checklist', null, h('ul', {class: 'rows'}, checklist.map(item => {
@@ -724,7 +717,7 @@ function documentCards() {
     return h('a', {class: 'doc-card', href: at('documents/' + doc.type), title: doc.title + ': ' + title},
       h('span', {class: 'code'}, docCode(doc.type), h('span', {class: 'badge ' + (c.blockers ? 'needs' : STAGE_TONE[doc.stage] || ''), text: label})),
       h('span', {class: 'title', text: doc.title}),
-      h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not drafted'}),
+      h('span', {class: 'meta'}, h('span', {text: c.version ? 'Draft v' + c.version : doc.future ? 'Inputs only' : 'Not reviewed'}),
         c.blockers ? h('span', {class: 's-needs', text: plural(c.blockers, 'blocker')}) : c.approval ? h('span', {class: 'mono', text: c.approval}) : null));
   }));
 }
@@ -739,7 +732,7 @@ function connectionsSection() {
 }
 function githubConnection(row) {
   const cp = copilotRow(), main = allowanceMain(cp?.checked.copilot?.allowance), days = daysLeft(cp?.expiry);
-  if (!cp?.mask) return row('GitHub', 'Copilot token for AI drafting, repository token for code', link(at('github'), 'Add token'));
+  if (!cp?.mask) return row('GitHub', 'Copilot token for AI review, repository token for code', link(at('github'), 'Add token'));
   const detail = [cp.checked.login ? '@' + cp.checked.login : null, 'token ' + cp.mask, main ? allowanceText(main) : 'credits appear after Check Copilot'].filter(Boolean).join(' · ');
   return row('GitHub · Copilot token', detail, days !== null && days <= 7 ? h('a', {class: 'badge needs', href: at('github'), text: expiryText(days)}) : h('a', {class: 'badge ok', href: at('github'), text: 'Saved'}));
 }
@@ -747,7 +740,7 @@ function provenanceRows() {
   const p = ctx.project.provenance;
   return [h('dt', {text: 'Last Azure read'}), h('dd', {text: when(p.fetched_at)}),
     h('dt', {text: 'Evidence'}), h('dd', {text: plural(p.artifacts, 'artifact') + ' · ' + (p.synthetic ? 'synthetic' : 'confidential, local only')}),
-    h('dt', {text: 'AI drafting'}), h('dd', {text: AI_NAME[p.provider] || p.provider})];
+    h('dt', {text: 'AI review'}), h('dd', {text: AI_NAME[p.provider] || p.provider})];
 }
 
 /* projects */
@@ -844,7 +837,7 @@ function projectForm(details, onSaved) {
 const STEPS = [['inputs', 'Inputs'], ['evidence', 'Evidence'], ['draft', 'Draft'], ['review', 'Review'], ['approve', 'Approve']];
 const EXISTING_STEPS = [
   ['existing-inputs', 'Inputs'], ['existing-requirements', 'Requirements'],
-  ['existing-gaps', 'Gap review'], ['existing-redline', 'Redline'], ['existing-finalize', 'Finalize']
+  ['existing-gaps', 'AI review'], ['existing-redline', 'Redline'], ['existing-finalize', 'Finalize']
 ];
 const STAGE_STEP = {no_inputs: 0, inputs_ready: 2, draft: 3, in_review: 3, ready: 4, approved: 4};
 let lastRedlinePreview = null, lastReviewedState = null;
@@ -853,11 +846,8 @@ async function documentPage(doc, step) {
   const profile = ctx.session.profile.documents[doc];
   const row = ctx.project.documents.find(d => d.type === doc);
   const future = !!profile.future;
-  const reviewMode = !future && typeof step === 'string' && step.startsWith('existing-');
-  const modeSwitch = !future ? h('div', {class: 'seg mode-switch', role: 'group', 'aria-label': 'Document mode'},
-    h('button', {type: 'button', text: 'Write a draft', 'aria-pressed': String(!reviewMode), onclick: () => { if (reviewMode) location.hash = at('documents/' + doc + '/inputs'); }}),
-    h('button', {type: 'button', text: 'Review an existing document', 'aria-pressed': String(reviewMode), onclick: () => { if (!reviewMode) location.hash = at('documents/' + doc + '/existing-inputs'); }})) : null;
-  if (reviewMode) return existingDocumentPage(doc, step, profile, row, modeSwitch);
+  // Every document is reviewed from its existing Word file; there is no draft mode.
+  if (!future) return existingDocumentPage(doc, step, profile);
   const steps = future ? STEPS.slice(0, 2) : STEPS;
   const reached = Math.min(STAGE_STEP[row?.stage] ?? 0, steps.length - 1);
   let index = steps.findIndex(([key]) => key === step);
@@ -916,10 +906,13 @@ async function documentPage(doc, step) {
     draft ? h('div', {class: 'actions'}, download(docRoute(doc) + '/files/' + doc + '.docx', 'Word'), download(docRoute(doc) + '/files/' + doc + '.md', 'Markdown', 'btn quiet')) : null);
   return [title, modeSwitch, needsRelease(), stepper, shown, h('div', {class: 'step-body'}, body), nav];
 }
-async function existingDocumentPage(doc, step, profile, row, modeSwitch) {
+async function existingDocumentPage(doc, step, profile) {
   const projectName = ctx.project.details.name || ctx.pid;
   let index = EXISTING_STEPS.findIndex(([k]) => k === step);
-  if (index < 0) index = 0;
+  if (index < 0) {  // old draft-mode addresses and bare document links open the first step
+    index = 0;
+    history.replaceState(null, '', at('documents/' + doc + '/' + EXISTING_STEPS[0][0]));
+  }
   const key = EXISTING_STEPS[index][0];
   const shown = flash ? note(flash.text, flash.tone) : null;
   flash = null;
@@ -931,8 +924,8 @@ async function existingDocumentPage(doc, step, profile, row, modeSwitch) {
   const sub = {
     'existing-inputs': hasOrig ? plural(exState.originals.length, 'Word file') : 'Upload a .docx',
     'existing-requirements': inputs.snapshot ? plural(inputs.snapshot.requirements, 'requirement') : inputs.uploads.length ? plural(inputs.uploads.length, 'file') : 'Snapshot inputs',
-    'existing-gaps': hasOrig ? 'Deterministic findings' : 'Choose a file first',
-    'existing-redline': redlines.length ? 'v' + redlines[0].version + ' generated' : 'After gap review',
+    'existing-gaps': hasOrig ? 'AI edits + rule checks' : 'Choose a file first',
+    'existing-redline': redlines.length ? 'v' + redlines[0].version + ' generated' : 'After AI review',
     'existing-finalize': finals.length ? 'FINAL v' + finals[0].version : reviewed.length ? 'Reviewed uploaded' : 'Upload & finalize'
   };
   const stepper = h('nav', {class: 'stepper', 'aria-label': 'Existing document review steps', style: 'grid-template-columns:repeat(5,minmax(0,1fr))'},
@@ -949,8 +942,8 @@ async function existingDocumentPage(doc, step, profile, row, modeSwitch) {
   const nav = h('div', {class: 'step-nav'},
     prev ? link(at('documents/' + doc + '/' + prev[0]), 'Back: ' + prev[1], 'btn quiet') : h('span'),
     next ? link(at('documents/' + doc + '/' + next[0]), 'Next: ' + next[1], 'btn primary') : null);
-  const title = head(profile.title + ' (' + SHORT[doc] + ')', projectName + ': upload an existing Word document to find coverage gaps, apply approved tracked changes and download a clean final copy.');
-  return [title, modeSwitch, glossaryPanel(['gap', 'anchor', 'redline', 'evidence']), stepper, shown, h('div', {class: 'step-body'}, body), nav];
+  const title = head(profile.title + ' (' + SHORT[doc] + ')', projectName + ': upload the existing Word document. AI reviews it against the requirements and proposes exact edits; the ones you approve become tracked changes in a copy.');
+  return [title, glossaryPanel(['gap', 'anchor', 'redline', 'evidence']), stepper, shown, h('div', {class: 'step-body'}, body), nav];
 }
 function existingInputsView(doc, exState, inputs) {
   const status = h('p', {class: 'note'});
@@ -991,12 +984,45 @@ function existingInputsView(doc, exState, inputs) {
 }
 function existingReqsView(doc, inputs) {
   return h('div', {class: 'cols'},
-    h('div', {}, sourceSection(doc, inputs)),
-    h('div', {}, evidenceSection(inputs)));
+    h('div', {}, sourceSection(doc, inputs), evidenceSection(inputs)),
+    h('div', {}, uploadSection(doc, inputs)));
 }
 let gapStatusFilter = 'all';
+function aiReviewSection(doc, job) {
+  const status = h('p', {class: 'note'});
+  const box = h('section', {class: 'section'});
+  const copilot = ctx.project.provenance.provider !== 'mock';
+  const running = job.state === 'running';
+  const run = h('button', {class: 'btn primary', type: 'button', text: job.state === 'done' ? 'Run AI review again' : 'Run AI review', disabled: running || !copilot});
+  run.addEventListener('click', () => act(run, async () => {
+    await api(docRoute(doc) + '/existing/ai-review', send('POST', {}));
+    render(false);
+  }, error => say(status, error.message, 'error')));
+  const parts = [h('div', {class: 'section-head'}, h('h2', {text: 'AI review'}), h('span', {text: copilot ? 'GitHub Copilot' : 'off'})),
+    h('p', {class: 'lead', text: 'Copilot reads the document part by part next to the requirements that concern each part, and proposes exact edits: wrong values or names, requirements the text misses, vague or unfinished wording. Each edit quotes the document and cites its evidence; edits that do not quote the document exactly or cite unknown evidence are dropped.'}),
+    h('div', {class: 'actions'}, run)];
+  if (!copilot) parts.push(note('AI is off for this project. Choose GitHub Copilot in Settings → AI review.', 'warn'), h('p', {}, link(at('settings/ai'), 'Open AI settings')));
+  if (running) {
+    parts.push(note('Reviewing with Copilot since ' + when(job.started_at) + '. A long document takes a few minutes; this page updates when it finishes.'));
+    setTimeout(async () => {
+      if (!box.isConnected) return;
+      const next = await api(docRoute(doc) + '/existing/ai-review').catch(() => ({job}));
+      if (!box.isConnected) return;
+      if (next.job.state === 'running') box.replaceWith(aiReviewSection(doc, next.job)); else render(false);
+    }, 2000);
+  } else if (job.state === 'failed') parts.push(note(job.error, 'error'));
+  else if (job.state === 'done') {
+    const r = job.result;
+    parts.push(note('Copilot proposed ' + plural(r.proposed, 'edit') + ' from ' + r.reviewed_parts + ' of ' + plural(r.parts, 'part') + ' of the document' + (r.rejected.length ? '; ' + plural(r.rejected.length, 'edit') + ' dropped by the checks' : '') + '. Decide them below.', 'ok'));
+    if (r.not_reached.length) parts.push(note('Not reviewed (per-run limit DHF_REVIEW_MAX_CALLS): ' + r.not_reached.join(', ') + '.', 'warn'));
+    if (r.failed.length) parts.push(note(plural(r.failed.length, 'part') + ' could not be reviewed: ' + r.failed.map(f => 'part ' + f.part + ' (' + f.reason + ')').join(', ') + '. Run the review again.', 'warn'));
+  }
+  parts.push(status);
+  box.replaceChildren(...parts);
+  return box;
+}
 async function existingGapsView(doc) {
-  const data = await api(docRoute(doc) + '/existing/findings');
+  const [data, ai] = await Promise.all([api(docRoute(doc) + '/existing/findings'), api(docRoute(doc) + '/existing/ai-review')]);
   const status = h('p', {class: 'note'});
   const covCounts = {Covered: 0, Partial: 0, Missing: 0};
   for (const r of data.coverage) covCounts[r.status] = (covCounts[r.status] || 0) + 1;
@@ -1034,14 +1060,17 @@ async function existingGapsView(doc) {
       const f = row.finding;
       const box = h('input', {type: 'checkbox', 'aria-label': 'Select ' + row.id, checked: selected.has(row.id)});
       box.addEventListener('change', () => { if (box.checked) selected.add(row.id); else selected.delete(row.id); sync(); });
-      const anchorText = [f.anchor?.heading, f.anchor?.text ? '“' + f.anchor.text + '”' : null].filter(Boolean).join(' · ') || 'Document end';
+      const quote = f.anchor?.text || f.anchor?.after;
+      const anchorText = [f.section || f.anchor?.heading, quote ? '“' + quote + '”' : null].filter(Boolean).join(' · ') || 'Document start';
+      const verb = f.action === 'replace' ? 'Replace with: ' : f.action === 'insert_paragraph' ? 'Insert after it: ' : 'Proposed: ';
+      const origin = f.source === 'ai' ? 'AI · ' + f.kind + (f.confidence != null ? ' · confidence ' + Math.round(f.confidence * 100) + '%' : '') + (f.evidence?.length ? ' · evidence ' + f.evidence.join(', ') : '') : 'Rule check';
       return h('tr', {},
         h('td', {}, box),
         h('td', {class: 'id', text: row.id}),
         h('td', {}, h('span', {class: 'badge ' + (f.severity === 'major' ? 'bad' : 'warn'), text: f.severity})),
         h('td', {text: f.category.replaceAll('_', ' ')}),
         h('td', {class: 'muted', text: anchorText}),
-        h('td', {}, h('p', {text: f.comment}), f.proposed_text ? h('p', {class: 'help', text: 'Proposed: ' + f.proposed_text}) : null,
+        h('td', {}, h('p', {text: f.comment}), f.proposed_text ? h('p', {class: 'help', text: verb + f.proposed_text}) : null, h('p', {class: 'help', text: origin}),
           row.rationale ? h('p', {class: 'help', text: row.decided_by + ': ' + row.rationale}) : null),
         h('td', {}, h('span', {class: 'badge ' + (F_TONE[row.status] || ''), text: row.status.replace('_', ' ')})));
     }) : [h('tr', {}, h('td', {colspan: '7', class: 'muted', text: 'No findings match this filter.'}))]));
@@ -1069,7 +1098,8 @@ async function existingGapsView(doc) {
   return [
     data.coverage.length ? section('Requirement coverage', plural(data.coverage.length, 'requirement'),
       h('div', {class: 'figures'}, [['Covered', covCounts.Covered, 's-ok'], ['Partial', covCounts.Partial, 's-warn'], ['Missing', covCounts.Missing, 's-gap']].map(([lbl, n, tone]) => h('div', {}, h('b', {class: n ? tone : '', text: String(n)}), lbl)))) : null,
-    section('Gap findings', data.filename,
+    aiReviewSection(doc, ai.job || {}),
+    section('Findings', data.filename,
       h('div', {class: 'bulk'}, h('div', {class: 'field'}, h('label', {for: 'ex-rationale', text: 'Rationale (required for bulk decision)'}), rationale),
         h('div', {class: 'actions'}, countLabel, approveBtn, rejectBtn, clarifyBtn)),
       status,
@@ -1402,7 +1432,8 @@ function uploadSection(doc, state) {
   const status = h('p', {class: 'note'});
   const profile = ctx.session.profile;
   const accepted = ctx.session.file_types || [];
-  const roleKeys = profile.documents[doc].inputs;
+  // The document under review is chosen on the Inputs step, not offered again as evidence.
+  const roleKeys = profile.documents[doc].inputs.filter(role => role !== 'existing_' + doc);
   const roles = roleKeys.map(role => {
     const label = profile.inputs[role].label;
     const input = h('input', {type: 'file', multiple: true, accept: accepted.join(','), 'aria-label': 'Add files: ' + label});
@@ -2045,7 +2076,7 @@ async function sourcesPage() {
 
 /* github */
 const SLOT = {
-  copilot: {title: 'Copilot token', meta: 'AI drafting', placeholder: HINTS.github_copilot_token.placeholder, help: HINTS.github_copilot_token.help},
+  copilot: {title: 'Copilot token', meta: 'AI review', placeholder: HINTS.github_copilot_token.placeholder, help: HINTS.github_copilot_token.help},
   repositories: {title: 'Repository token', meta: 'code knowledge base', placeholder: HINTS.github_repo_token.placeholder, help: HINTS.github_repo_token.help}};
 const TOKEN_TYPE = {fine_grained: 'Fine-grained', classic: 'Classic', oauth: 'OAuth', app_user: 'GitHub App', unknown: 'Unknown type'};
 const ACTIVITY = {saved: 'saved', tested: 'tested', checked_copilot: 'checked with Copilot', removed: 'removed', fetched: 'read a repository', sso: 'needed SSO authorization'};
@@ -2055,7 +2086,7 @@ async function githubPage() {
   const shown = flash ? note(flash.text, flash.tone) : null;
   flash = null;
   const rows = Object.fromEntries(data.github.map(r => [r.slot, r]));
-  return [head('GitHub', 'Connect GitHub (read-only) for AI drafting with Copilot and for reading source code repositories. Save a token below, then select Test.'), shown,
+  return [head('GitHub', 'Connect GitHub (read-only) for AI review with Copilot and for reading source code repositories. Save a token below, then select Test.'), shown,
     data.encryption_configured ? null : note('Saving a token needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
     h('div', {class: 'cols even'}, h('div', {}, tokenCard('copilot', rows)), h('div', {}, tokenCard('repositories', rows))),
     repoSection(repos, rows),
@@ -2234,7 +2265,7 @@ function tokenForm(slot, rows, status) {
 async function settingsPage(tab) {
   if (!['ai', 'project'].includes(tab)) tab = 'project';
   const data = await api(base() + '/settings');
-  const tabs = h('nav', {class: 'tabs', 'aria-label': 'Settings'}, [['project', 'Project'], ['ai', 'AI drafting']].map(([key, label]) => h('a', {href: at('settings/' + key), text: label, 'aria-current': key === tab ? 'page' : null})));
+  const tabs = h('nav', {class: 'tabs', 'aria-label': 'Settings'}, [['project', 'Project'], ['ai', 'AI review']].map(([key, label]) => h('a', {href: at('settings/' + key), text: label, 'aria-current': key === tab ? 'page' : null})));
   if (tab === 'project') {
     const d = ctx.project.details;
     const shown = flash ? note(flash.text, flash.tone) : null;
@@ -2271,8 +2302,8 @@ async function settingsPage(tab) {
     const copilot = ai.provider === 'copilot';
     return [head('Settings', 'Choose whether this project drafts with offline rules or GitHub Copilot, and review the built-in guardrails.'), tabs, shown,
       h('div', {class: 'cols'},
-        h('div', {}, section('AI drafting', ai.source === 'project' ? 'this project' : 'default from .env',
-          h('div', {class: 'seg big', role: 'group', 'aria-label': 'AI provider'}, choice('mock', 'Offline rules', 'No AI. Copies cited source text.'), choice('copilot', 'GitHub Copilot', 'Drafts prose from the evidence.')),
+        h('div', {}, section('AI review', ai.source === 'project' ? 'this project' : 'default',
+          h('div', {class: 'seg big', role: 'group', 'aria-label': 'AI provider'}, choice('copilot', 'GitHub Copilot', 'Reviews the document against the evidence and proposes exact edits.'), choice('mock', 'Offline rules', 'No AI. Rule checks only.')),
           status,
           h('dl', {class: 'kv', style: 'margin-top:16px'},
             h('dt', {text: 'Drafting as'}), h('dd', {}, !copilot ? 'No account: nothing leaves this computer.' : who ? [id.login ? '@' + id.login + ' with ' : 'With ', who, ' ', h('span', {class: 'mono', text: id.mask})] : ['No Copilot identity yet. ', h('a', {href: at('github'), text: 'Add a Copilot token'})]),
@@ -2284,7 +2315,7 @@ async function settingsPage(tab) {
           h('li', {text: 'Every AI call goes through the cost ledger, the response cache, the claim validator and the data guard.'}),
           h('li', {text: 'Numbers, IDs and coverage come from code. The AI only writes prose around them.'}),
           h('li', {text: 'Personal OpenAI and Anthropic keys never receive company evidence; only the cleared GitHub Copilot account can.'}),
-          h('li', {text: 'Offline rules copy cited source text to exercise the pipeline, not to write prose.'})))))];
+          h('li', {text: 'Offline rules run only the rule checks (missing sections, unreferenced requirements, unknown IDs, placeholders); no AI edits.'})))))];
   }
 }
 

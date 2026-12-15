@@ -150,3 +150,50 @@ def test_accept_all_leaves_no_revisions_or_comments(tmp_path: Path) -> None:
     reopened = Document(str(final))
     full = "\n".join(p.text for p in reopened.paragraphs)
     assert "verified at 250 ms" in full and "TBD pending" not in full
+
+
+def test_quotes_match_word_text_with_no_break_and_repeated_spaces(tmp_path: Path) -> None:
+    """Extraction reads every whitespace run as one space; Word keeps no-break spaces."""
+    doc = Document()
+    doc.add_heading("Alarm Manager", level=1)
+    p = doc.add_paragraph()
+    p.add_run("Secrets load at start. If a secret is missing,  the ")
+    p.add_run("Pump Service stops.\xa0")
+    doc.add_paragraph("The pump stops on occlusion.")
+    src, out = tmp_path / "in.docx", tmp_path / "out.docx"
+    doc.save(str(src))
+    findings = [
+        {
+            "id": "AI-001",
+            "severity": "minor",
+            "category": "consistency",
+            "anchor": {
+                "heading": None,
+                "text": "start. If a secret is missing, the Pump Service",
+            },
+            "evidence": [],
+            "action": "replace",
+            "proposed_text": "start. If a secret is missing, the Alarm Manager",
+            "comment": "Names the wrong service.",
+        },
+        {
+            "id": "AI-002",
+            "severity": "minor",
+            "category": "missing_requirement",
+            "anchor": {"heading": None, "after": "The pump stops on occlusion."},
+            "evidence": [],
+            "action": "insert_paragraph",
+            "proposed_text": "The occlusion alarm latches until cleared.",
+            "comment": "Requirement not covered.",
+        },
+    ]
+    result = generate_redline(src, out, findings, author=DEFAULT_AUTHOR)
+    assert result["placed"] == 2 and result["not_placed"] == []
+    accepted = tmp_path / "accepted.docx"
+    accept_all(out, accepted)
+    text = [p.text for p in Document(str(accepted)).paragraphs]
+    assert "Alarm Manager stops." in text[1] and "Pump Service" not in text[1]
+    assert text[2:4] == [
+        "The pump stops on occlusion.",
+        "The occlusion alarm latches until cleared.",
+    ]

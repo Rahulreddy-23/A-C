@@ -114,7 +114,8 @@ def test_workspace_page_routes_exist_and_load_nothing_external() -> None:
     for route in set(re.findall(r'href="#/([a-z]+)', page)):
         assert route + ":" in page  # each linked area has a page handler
     assert "questions:" in page and 'id="q-pop"' in page and 'id="q-btn"' in page
-    assert "changes:" in page and "Review an existing document" in page
+    assert "changes:" in page and "Run AI review" in page
+    assert "Write a draft" not in page  # existing documents only; no draft mode in the UI
     assert "existing-inputs" in page and "existing-gaps" in page and "existing-finalize" in page
     assert "@media (max-width:1160px)" in page and "@media (max-width:960px)" in page
     assert ".chip>span:not(.badge)" in page
@@ -195,8 +196,27 @@ def test_one_draft_runs_at_a_time(tmp_path, monkeypatch) -> None:
         background.join()
 
 
+def test_ai_review_route_refuses_when_ai_is_off(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("DHF_PROVIDER", "mock")
+    server, links = make_workspace_server(tmp_path / "design", "design", "owner", [], port=0)
+    background = threading.Thread(target=server.serve_forever, daemon=True)
+    background.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        with client_for(base) as client:
+            login(client, links["owner"])
+            assert client.get(f"{API}/documents/sdd/existing/ai-review").json() == {"job": {}}
+            refused = client.post(f"{API}/documents/sdd/existing/ai-review")
+            assert refused.status_code == 422 and "AI is off" in refused.json()["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        background.join()
+
+
 def test_browser_projects_drafts_review_approval_and_redline(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("APP_ENCRYPTION_KEY", "q3Xbm2v0hQyGq3qg1nGZK2m9oXbVh3o0cXwY3bXr1kE=")
+    monkeypatch.setenv("DHF_PROVIDER", "mock")  # the server default is Copilot
     monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path / "llm"))
     root = tmp_path / "workspaces" / "design"
     server, links = make_workspace_server(root, "design", "owner", ["engineer"], port=0)
@@ -460,6 +480,7 @@ def test_redline_preview_shows_tracked_paragraphs(tmp_path, monkeypatch) -> None
 
 def test_redline_route_over_http(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("APP_ENCRYPTION_KEY", "q3Xbm2v0hQyGq3qg1nGZK2m9oXbVh3o0cXwY3bXr1kE=")
+    monkeypatch.setenv("DHF_PROVIDER", "mock")  # the server default is Copilot
     monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path / "llm"))
     graph = ingest_fixtures()
     for item in graph["artifacts"]:
@@ -666,7 +687,7 @@ def test_setup_route_and_steps() -> None:
     for title in (
         "About the project",
         "Where your requirements come from",
-        "AI drafting",
+        "AI review",
         "Code from GitHub",
         "You're ready",
     ):

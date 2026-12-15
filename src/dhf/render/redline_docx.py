@@ -36,6 +36,21 @@ def heading_level(style_name: str) -> int:
     return int(match[1]) if match else 0
 
 
+def _collapsed(text: str) -> tuple[str, list[int]]:
+    """The text as document extraction reads it (each whitespace run, including no-break
+    spaces, as one space) and the original offset of every character kept."""
+    out: list[str] = []
+    index: list[int] = []
+    for i, ch in enumerate(text):
+        if ch.isspace():
+            if out and out[-1] == " ":
+                continue
+            ch = " "
+        out.append(ch)
+        index.append(i)
+    return "".join(out), index
+
+
 def _inside(el, tag: str, stop) -> bool:
     parent = el.getparent()
     while parent is not None and parent is not stop:
@@ -157,6 +172,11 @@ class Redliner:
         return last, "after"
 
     def _insertion_point(self, anchor: dict):
+        if anchor.get("after"):  # right after the paragraph that holds this exact text
+            para, _ = self._find_text_runs(anchor["after"], heading=anchor.get("heading"))
+            if para is None:
+                raise LookupError(f"text '{anchor['after']}' not found")
+            return para, "after"
         heading = anchor.get("heading")
         if heading:
             head = self._find_heading_para(heading)
@@ -204,6 +224,7 @@ class Redliner:
         return paras
 
     def _find_text_runs(self, needle: str, split: bool = False, heading: str | None = None):
+        key = _collapsed(needle.strip())[0]
         candidates = (
             self._section_paragraphs(heading) if heading else list(self.body.iter(qn("w:p")))
         )
@@ -219,11 +240,11 @@ class Redliner:
                 if not _inside(r, qn("w:del"), p) and (not split or not _inside(r, qn("w:ins"), p))
             ]
             texts = ["".join(t.text or "" for t in r.findall(qn("w:t"))) for r in runs]
-            joined = "".join(texts)
-            pos = joined.find(needle)
-            if pos < 0:
+            flat, index = _collapsed("".join(texts))
+            pos = flat.find(key)
+            if pos < 0 or not key:
                 continue
-            end = pos + len(needle)
+            pos, end = index[pos], index[pos + len(key) - 1] + 1
             if split:
                 runs, texts = self._split_runs(runs, texts, pos, end)
                 if runs is None:

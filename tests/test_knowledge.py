@@ -538,3 +538,24 @@ def test_commit_naming_multiple_requirements_feeds_all_of_them(tmp_path) -> None
             a["id"] == code["id"] and a["attributes"]["context"] == f"linked to {req['id']}"
             for a in found
         )
+
+
+def test_unknown_ids_in_open_pull_requests_are_reported() -> None:
+    open_pr = {
+        "number": 99,
+        "title": "Draft fix for AB#99999",
+        "body": "",
+        "head": "fix/ab-99999",
+        "state": "open",
+        "url": "https://github.com/kestrel-dev/pump/pull/99",
+        "revision": "abc1234",
+        "files": [],
+    }
+    built = build_knowledge(
+        REPO, "https://github.com", SHA, "main", {}, [], [open_pr], mapping(), AT
+    )
+    resolved = resolve_links(built, REQUIREMENTS)
+    assert any(
+        u["token"] == "AB#99999" and u["src"] == "PR:kestrel-dev/pump#99"
+        for u in resolved["unknown"]
+    )

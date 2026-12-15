@@ -445,21 +445,20 @@ def resolve_links(knowledge: dict, requirements: list[dict], single_repo: bool =
     for ref in knowledge["refs"]:
         token = ref["token"]
         target = by_number.get(token[3:]) if token.startswith("AB#") else by_id.get(token)
-        if "state" in ref:
-            if target:
-                not_merged.setdefault(
-                    (ref["pr"], target),
-                    {
-                        "pr": ref["pr"],
-                        "state": ref["state"],
-                        "url": ref["url"],
-                        "requirement": target,
-                        "token": token,
-                        "where": ref["where"],
-                    },
-                )
-        elif not target:
+        if not target:
             unknown.append({"token": token, "src": ref["src"], "where": ref["where"]})
+        elif "state" in ref:
+            not_merged.setdefault(
+                (ref["pr"], target),
+                {
+                    "pr": ref["pr"],
+                    "state": ref["state"],
+                    "url": ref["url"],
+                    "requirement": target,
+                    "token": token,
+                    "where": ref["where"],
+                },
+            )
         else:
             links.setdefault(
                 (ref["src"], target),

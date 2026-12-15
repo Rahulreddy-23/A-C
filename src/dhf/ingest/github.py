@@ -183,16 +183,16 @@ class GitHubReader:
         return bytes(data)
 
     def pages(self, path: str, params: dict, cap: int) -> tuple[list[dict], bool]:
-        """Newest first, 100 a page, up to cap; True when the cap cut the list."""
+        """Newest first, 100 a page, up to cap; True only when more than cap exist."""
         items: list[dict] = []
         for page in range(1, cap // 100 + 2):
             batch = self.get(path, {**params, "per_page": 100, "page": page}).json()
             items += batch
-            if len(items) >= cap:
-                return items[:cap], len(items) > cap or len(batch) == 100
+            if len(items) > cap:
+                return items[:cap], True
             if len(batch) < 100:
                 break
-        return items, False
+        return items[:cap], False
 
     def commits(self, repo: str, sha: str, since: str, cap: int) -> tuple[list[dict], bool]:
         found, capped = self.pages(f"/repos/{repo}/commits", {"sha": sha, "since": since}, cap)

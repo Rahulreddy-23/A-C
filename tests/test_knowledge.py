@@ -559,3 +559,32 @@ def test_unknown_ids_in_open_pull_requests_are_reported() -> None:
         u["token"] == "AB#99999" and u["src"] == "PR:kestrel-dev/pump#99"
         for u in resolved["unknown"]
     )
+
+
+def test_pages_reports_capped_only_when_more_than_cap_exist() -> None:
+    import respx
+
+    from dhf.ingest.github import GitHubReader
+
+    reader = GitHubReader("https://api.github.com", "github_pat_ABCDEFGH1234")
+    try:
+        with respx.mock() as wire:
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "1"}
+            ).respond(200, json=[{"id": i} for i in range(100)])
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "2"}
+            ).respond(200, json=[])
+            exact, capped = reader.pages("/items", {}, 100)
+            assert len(exact) == 100 and capped is False
+        with respx.mock() as wire:
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "1"}
+            ).respond(200, json=[{"id": i} for i in range(100)])
+            wire.get(
+                "https://api.github.com/items", params={"per_page": "100", "page": "2"}
+            ).respond(200, json=[{"id": 100}])
+            over, capped = reader.pages("/items", {}, 100)
+            assert len(over) == 100 and capped is True
+    finally:
+        reader.close()

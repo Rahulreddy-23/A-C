@@ -101,10 +101,13 @@ def test_unreachable_github_keeps_the_saved_state(workspace) -> None:
     save(workspace)
     with respx.mock() as wire:
         wire.get(USER).mock(side_effect=httpx.ConnectError("down"))
-        with pytest.raises(
-            WorkspaceError, match="Could not reach GitHub at https://api.github.com"
-        ):
+        with pytest.raises(WorkspaceError) as caught:
             workspace.test_github("owner", "copilot")
+    assert caught.value.status == 502
+    assert (
+        str(caught.value)
+        == "Could not reach GitHub at https://api.github.com. Check the address and your network."
+    )
     assert workspace.github_public("owner")[0]["checked"] == {}
 
 

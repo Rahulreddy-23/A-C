@@ -608,39 +608,51 @@ async function setupPage(sub) {
       ['upload', 'Upload files', 'Add Word files, requirement exports or test results from this computer.'],
       ['later', 'Decide later', 'Skip connecting requirements for now and explore the workspace first.']
     ];
-    const switcher = h('div', {class: 'setup-choices', role: 'group', 'aria-label': 'Requirements source choice'},
-      choices.map(([k, title, desc]) => h('button', {type: 'button', class: 'setup-choice', 'aria-pressed': String(setupReqChoice === k),
-        onclick: () => { setupReqChoice = k; render(false); }}, h('b', {text: title}), h('small', {text: desc}))));
-    let panel;
-    if (setupReqChoice === 'azure') {
-      const fetchedNote = setupFetchSummary ? note(setupFetchSummary, 'ok')
-        : (p.fetched_at && connection ? note('Requirements were read from ' + connection.project_name + ' on ' + when(p.fetched_at) + '.', 'ok') : null);
-      panel = section('Azure DevOps connection', 'read-only',
-        settings.encryption_configured ? null : note('Saving a PAT needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
-        fetchedNote,
-        connectionForm(null, connection, () => render(false), {
-          showFetch: true, prefix: 'setup-c-',
-          onFetched: (_res, summary) => { setupFetchSummary = summary; setSetupSkipped('requirements', false); }
-        }));
-    } else if (setupReqChoice === 'upload') {
-      const profile = ctx.session.profile;
-      const docRows = DOCS.filter(x => profile.documents[x]).map(x => {
-        const info = profile.documents[x];
-        const needed = info.inputs.map(r => profile.inputs[r]?.label || r).join(', ');
-        return h('li', {},
-          h('span', {}, h('strong', {text: info.title + ' (' + SHORT[x] + ')'}), h('div', {class: 'help', text: 'Upload: ' + needed})),
-          link(at('documents/' + x + '/inputs'), 'Open Inputs', 'btn'));
+    const panelSlot = h('div', {});
+    const renderChoicePanel = () => {
+      let panel;
+      if (setupReqChoice === 'azure') {
+        const fetchedNote = setupFetchSummary ? note(setupFetchSummary, 'ok')
+          : (p.fetched_at && connection ? note('Requirements were read from ' + connection.project_name + ' on ' + when(p.fetched_at) + '.', 'ok') : null);
+        panel = section('Azure DevOps connection', 'read-only',
+          settings.encryption_configured ? null : note('Saving a PAT needs APP_ENCRYPTION_KEY in .env. Stop the workspace, run uv run dhf setup, then start it again.', 'warn'),
+          fetchedNote,
+          connectionForm(null, connection, () => render(false), {
+            showFetch: true, prefix: 'setup-c-',
+            onFetched: (_res, summary) => { setupFetchSummary = summary; setSetupSkipped('requirements', false); }
+          }));
+      } else if (setupReqChoice === 'upload') {
+        const profile = ctx.session.profile;
+        const docRows = DOCS.filter(x => profile.documents[x]).map(x => {
+          const info = profile.documents[x];
+          const needed = info.inputs.map(r => profile.inputs[r]?.label || r).join(', ');
+          return h('li', {},
+            h('span', {}, h('strong', {text: info.title + ' (' + SHORT[x] + ')'}), h('div', {class: 'help', text: 'Upload: ' + needed})),
+            link(at('documents/' + x + '/inputs'), 'Open Inputs', 'btn'));
+        });
+        panel = section('Upload document files', p.uploads ? plural(p.uploads, 'file') + ' uploaded' : 'Choose a document',
+          h('p', {class: 'lead', text: 'Accepted formats: ' + (ctx.session.file_types || []).join(', ') + '. Open a document\'s Inputs step to upload its files.'}),
+          p.uploads ? note('Uploaded ' + plural(p.uploads, 'file') + ' so far.', 'ok') : null,
+          h('ul', {class: 'rows'}, docRows));
+      } else {
+        panel = section('Decide later', 'Set up anytime',
+          h('p', {class: 'lead', text: 'You can connect Azure DevOps or upload document files whenever you are ready from the Inputs section in the sidebar.'}),
+          h('div', {class: 'actions'}, btn('Skip for now and continue', () => { setSetupSkipped('requirements', true); location.hash = at('setup/ai'); }, 'primary')));
+      }
+      panelSlot.replaceChildren(panel);
+    };
+    const choiceBtns = choices.map(([k, title, desc]) => {
+      const b = h('button', {type: 'button', class: 'setup-choice', 'aria-pressed': String(setupReqChoice === k)}, h('b', {text: title}), h('small', {text: desc}));
+      b.addEventListener('click', () => {
+        setupReqChoice = k;
+        choiceBtns.forEach(([key, node]) => node.setAttribute('aria-pressed', String(key === k)));
+        renderChoicePanel();
       });
-      panel = section('Upload document files', p.uploads ? plural(p.uploads, 'file') + ' uploaded' : 'Choose a document',
-        h('p', {class: 'lead', text: 'Accepted formats: ' + (ctx.session.file_types || []).join(', ') + '. Open a document\'s Inputs step to upload its files.'}),
-        p.uploads ? note('Uploaded ' + plural(p.uploads, 'file') + ' so far.', 'ok') : null,
-        h('ul', {class: 'rows'}, docRows));
-    } else {
-      panel = section('Decide later', 'Set up anytime',
-        h('p', {class: 'lead', text: 'You can connect Azure DevOps or upload document files whenever you are ready from the Inputs section in the sidebar.'}),
-        h('div', {class: 'actions'}, btn('Skip for now and continue', () => { setSetupSkipped('requirements', true); location.hash = at('setup/ai'); }, 'primary')));
-    }
-    body = [switcher, panel];
+      return [k, b];
+    });
+    const switcher = h('div', {class: 'setup-choices', role: 'group', 'aria-label': 'Requirements source choice'}, choiceBtns.map(([, b]) => b));
+    renderChoicePanel();
+    body = [switcher, panelSlot];
   } else if (step.key === 'ai') {
     const cp = rows.copilot?.checked?.copilot;
     const main = allowanceMain(cp?.allowance);

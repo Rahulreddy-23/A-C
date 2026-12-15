@@ -441,4 +441,4 @@ a abbr[title]{cursor:inherit}
 .glossary-list dt{font-weight:650;color:var(--ink)}
 .glossary-list dd{color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:760px){.glossary-list{grid-template-columns:1fr;gap:4px}.glossary-list dd{margin-bottom:6px}}
-@media(max-width:1000px){.graph-wrap{grid-template-columns:1fr}.inspector{position:static;max-height:none}.repo-form{grid-template-columns:1fr}.repo-form>.btn{margin-top:0;justify-self:start}.setup-choices{grid-template-columns:1fr}.setup-stepper{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.setup-stepper small{display:block}}
+@media(max-width:1000px){.graph-wrap{grid-template-columns:1fr}.inspector{position:static;max-height:none}.repo-form{grid-template-columns:1fr}.repo-form>.btn{margin-top:0;justify-self:start}.setup-choices{grid-template-columns:1fr}.setup-stepper{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.setup-stepper a{border-bottom:1px solid var(--line-soft)}.setup-stepper small{display:block}}

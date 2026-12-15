@@ -52,6 +52,7 @@ def test_saved_github_token_is_encrypted_masked_and_never_returned(workspace) ->
     [
         ({"token": "   "}, "Paste a token."),
         ({"token": None}, "Paste a token."),
+        ({"token": "abcd"}, "Paste a GitHub token"),
         ({"api_url": "http://github.example.com/api/v3"}, "HTTPS"),
         ({"api_url": "ftp://api.github.com"}, "HTTPS"),
     ],

@@ -30,9 +30,37 @@ def token_type(token: str) -> TokenType:
     return "unknown"
 
 
+TWO_LABEL_SUFFIXES = frozenset(
+    {
+        "ac.uk",
+        "co.in",
+        "co.jp",
+        "co.nz",
+        "co.uk",
+        "co.za",
+        "com.au",
+        "com.br",
+        "com.cn",
+        "com.mx",
+        "com.sg",
+        "gov.uk",
+        "net.au",
+        "org.au",
+        "org.uk",
+    }
+)
+
+
 def site(host: str) -> str:
-    """The registrable part of a host, enough to tell github.com from a look-alike."""
-    return ".".join(host.lower().split(".")[-2:])
+    """The registrable part of a host, enough to tell github.com from a look-alike.
+    Returns '' for empty, single-label, or bare two-label public-suffix hosts."""
+    labels = [part for part in host.strip().rstrip(".").lower().split(".") if part]
+    if len(labels) < 2:
+        return ""
+    tail = ".".join(labels[-2:])
+    if tail in TWO_LABEL_SUFFIXES:
+        return ".".join(labels[-3:]) if len(labels) >= 3 else ""
+    return tail
 
 
 def refuse_writes(request: httpx.Request) -> None:
@@ -83,8 +111,14 @@ class GitHubReader:
             _, _, url = response.headers["X-GitHub-SSO"].partition("url=")
             url = url.strip()
             host = urlsplit(url).hostname or ""
-            same = url.startswith("https://") and site(host) == site(
-                urlsplit(self.api_url).hostname or ""
+            api_host = urlsplit(self.api_url).hostname or ""
+            same = (
+                url.startswith("https://")
+                and bool(site(host))
+                and (
+                    (api_host.lower() == "api.github.com" and site(host) == "github.com")
+                    or host.lower().rstrip(".") == api_host.lower().rstrip(".")
+                )
             )
             raise GitHubError(
                 403,

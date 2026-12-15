@@ -128,6 +128,21 @@ def test_sso_required_names_sso_and_authorize_url(workspace, authorize, kept) ->
     assert caught.value.url == (authorize if kept else None)
 
 
+def test_sso_host_check_rejects_two_label_public_suffix_collision(workspace) -> None:
+    from dhf.ingest.github import site
+
+    assert site("co.uk") == ""
+    assert site("github.corp.co.uk") != site("evil.co.uk")
+    save(workspace, slot="repositories", api_url="https://github.corp.co.uk/api/v3")
+    with respx.mock() as wire:
+        wire.get("https://github.corp.co.uk/api/v3/user").respond(
+            403, headers={"X-GitHub-SSO": "required; url=https://evil.co.uk/orgs/pump/sso"}
+        )
+        with pytest.raises(WorkspaceError, match="needs SSO authorization") as caught:
+            workspace.test_github("owner", "repositories")
+    assert caught.value.url is None
+
+
 def test_rate_limit_and_revoked_token_explain_themselves(workspace) -> None:
     save(workspace)
     limited = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000000"}

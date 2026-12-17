@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dhf.config import setting
-from dhf.llm.adapters.copilot import destination_fingerprint
+from dhf.llm.adapters.copilot import copilot_login
 
 problems: list[str] = []
 
@@ -30,20 +30,8 @@ def main() -> int:
         description="Check office-laptop settings without exposing credentials."
     )
     parser.add_argument("--online", action="store_true", help="make one read-only ADO request")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--ado-only", action="store_true", help="check ADO before Copilot is set up")
-    mode.add_argument(
-        "--destination-fingerprint",
-        action="store_true",
-        help="print only the signed-in Copilot account fingerprint",
-    )
+    parser.add_argument("--ado-only", action="store_true", help="skip the Copilot check")
     options = parser.parse_args()
-    if options.destination_fingerprint:
-        try:
-            print(destination_fingerprint())
-        except ValueError as exc:
-            parser.exit(1, str(exc) + "\n")
-        return 0
     problems.clear()
     env_file = Path(os.environ.get("DHF_ENV_FILE", ".env"))
 
@@ -128,25 +116,11 @@ def main() -> int:
 
 
 def check_copilot() -> None:
-    print("GitHub Copilot drafting")
-    check(setting("DHF_PROVIDER") == "copilot", "DHF_PROVIDER=copilot", "Set DHF_PROVIDER=copilot")
-    check(
-        bool(setting("DHF_REAL_DATA_APPROVAL").strip()),
-        "DHF_REAL_DATA_APPROVAL records the BD clearance",
-        "Set it to the clearance reference",
-    )
+    print("GitHub Copilot")
     try:
-        fingerprint = destination_fingerprint()
+        check(bool(copilot_login()), "GitHub Copilot sign-in works")
     except ValueError as exc:
         check(False, "GitHub Copilot sign-in works", str(exc))
-    else:
-        check(
-            fingerprint == setting("DHF_REAL_DATA_DESTINATION_SHA256").strip().lower(),
-            "Signed-in account matches the recorded clearance",
-            "Sign in with the cleared company account, then record its fingerprint",
-        )
-    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
-        check(not setting(name), f"{name} is empty on this laptop", "Remove personal API keys")
     if setting("DHF_TEMPLATE_SET") != "bd":
         print("  note DHF_TEMPLATE_SET is not bd; drafts use generic IEC 62304 headings")
 

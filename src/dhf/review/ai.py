@@ -189,12 +189,6 @@ def review_document(
     items = paragraphs(blocks)
     all_text = [p["text"] for p in items]
     chunks = parts(items, part_chars)
-    # The document itself is company data even when no evidence item is sent.
-    artifacts = graph["artifacts"]
-    synthetic = bool(artifacts) and all(
-        a.get("attributes", {}).get("synthetic") is True for a in artifacts
-    )
-    llm.require_evidence_access([{"attributes": {"synthetic": synthetic}}])  # type: ignore[attr-defined]
     edits: list[dict] = []
     rejected: list[dict] = []
     failed: list[dict] = []

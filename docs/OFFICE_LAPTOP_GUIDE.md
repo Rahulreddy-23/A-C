@@ -27,7 +27,6 @@ ADO --read-only--> snapshot -> trace -> gaps
 | Test plan IDs and the release label (e.g. `1.0`) | ADO → Test Plans |
 | Folder of the current design documents (SAD/SDD Word files) | Your DHF library, copied locally |
 | A GitHub account with your company's Copilot Business seat, and the GitHub CLI | Part 6 |
-| The clearance reference for sending this dataset to GitHub Copilot | The BD approval (email subject and date, or ticket number) |
 
 ## Part 1. Install the tools (once)
 
@@ -94,12 +93,9 @@ DHF_TEMPLATE_SET=bd
 # AI drafting through GitHub Copilot only
 DHF_PROVIDER=copilot
 DHF_MODEL_COPILOT=auto
-DHF_REAL_DATA_APPROVAL=<clearance reference>
-DHF_REAL_DATA_DESTINATION_SHA256=<filled in Part 6>
 ```
 
-- Company evidence requires both the clearance reference and the fingerprint of the cleared account. Draft manifests record the clearance reference.
-- Do **not** put `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` on this laptop.
+BD has cleared GitHub Copilot for project data, so no approval or account settings are needed.
 
 ## Part 4. Tell the tool what to read (scope and mapping)
 
@@ -165,13 +161,7 @@ gh auth login
 
 If you must use a token instead, put a fine-grained token in `.env` as `COPILOT_GITHUB_TOKEN`. Classic `ghp_` tokens don't work.
 
-**6b. Record the cleared account.** Confirm that the clearance reference covers this account, then run:
-
-```powershell
-uv run python tools/office_check.py --destination-fingerprint
-```
-
-Copy the fingerprint it prints to `DHF_REAL_DATA_DESTINATION_SHA256` in `.env`, then run `uv run python tools/office_check.py --online`. Signing in as someone else changes the fingerprint, and the tool then refuses to send company data.
+**6b. Check it.** Run `uv run python tools/office_check.py --online`.
 
 The first call downloads the Copilot runtime from GitHub. If the office network blocks it, ask IT before going further.
 
@@ -183,7 +173,6 @@ uv run dhf generate-section sstr anomaly_assessment --release <release> --db out
 
 - A positive validated claim count shows that Copilot returned claims that passed local validation. For zero claims, check the run output for a drafting failure.
 - `reason=provider_error` usually means the sign-in, the Copilot seat or the model name is wrong. Company policy decides which models `DHF_MODEL_COPILOT` may name.
-- `reason=account_not_cleared` means the signed-in account changed.
 - For timeouts, set `DHF_COPILOT_TIMEOUT_S=300` in `.env`. The default is 180 seconds.
 - GitHub billing is authoritative for credit use.
 
@@ -193,11 +182,11 @@ uv run dhf generate-section sstr anomaly_assessment --release <release> --db out
 uv run python tools/real_run.py --docs sstr,sad,sdd
 ```
 
-Drafts land in `out/real/docs/` as Word (`.docx`), Markdown and a manifest. Each manifest records the snapshot, model, cost and `real_data_approval`.
+Drafts land in `out/real/docs/` as Word (`.docx`), Markdown and a manifest. Each manifest records the snapshot, model and Copilot credits used.
 
 To rerun drafting without reading ADO again: `uv run python tools/real_run.py --skip-ingest --docs sstr`. Sections already drafted come from the cache and cost nothing.
 
-Credits: the tool stops at `DHF_COPILOT_CREDIT_CAP` per month (500 by default) and at `DHF_COPILOT_CREDITS_PER_RUN` (200) per run. A Copilot Business seat includes 1,900 AI credits a month, pooled across the company, and extra usage is billed unless an admin turns it off.
+Credits: the tool sets no limit of its own. A Copilot Business seat includes 1,900 AI credits a month, pooled across the company, and extra usage is billed unless an admin turns it off.
 
 ## Part 9. Test the product data (is it right?)
 
@@ -247,9 +236,7 @@ uv run dhf serve --db out/real/evidence.sqlite --documents out/real/docs --outpu
 |---|---|
 | `ADO rejected APP_ADO_PAT` | PAT wrong, expired, or missing Work Items (Read) |
 | `refused above max_items` | Scope too wide; add seeds or raise `max_items` in the scope |
-| `External APIs require exclusively synthetic evidence` | `DHF_REAL_DATA_APPROVAL` is empty, or `DHF_PROVIDER` isn't `copilot` |
 | `Sign in to GitHub Copilot first` | Run `gh auth login` (Part 6) |
-| `Copilot credit cap reached` | Local cap reached; check GitHub billing before raising it |
 | `dhf command not found` | Run through `uv run ...` from the `A-C` folder |
 
 ## Before the demo

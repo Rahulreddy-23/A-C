@@ -481,3 +481,14 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - The AI proposes; a person approves every edit before it reaches the copy, and every edit shows its quote, reason, kind, confidence and evidence.
   - A long document beyond the call cap lists the parts not reached instead of silently stopping.
   - Wrong or unplaceable model output is dropped with a reason, never forced into the document.
+
+## ADR-056 — Hackathon simplification: Copilot only, no local caps, no clearance settings (2026-12-17)
+
+- **Context:** The owner found the setup guards slowed the hackathon down. On a second laptop the AI review stopped with "External APIs require exclusively synthetic evidence" because that laptop's `.env` lacked the clearance reference and account fingerprint. BD has cleared GitHub Copilot for project data (ADR-050), and the hackathon uses only Copilot.
+- **Decision (owner, 2026-12-17):**
+  - **No company-data approval settings.** `DHF_REAL_DATA_APPROVAL`, `DHF_REAL_DATA_DESTINATION_SHA256`, the account fingerprint (`destination_fingerprint`, `office_check.py --destination-fingerprint`) and `require_evidence_access` are removed. Manifests no longer record `real_data_approval`. The workspace's Copilot check now reports the signed-in login and GitHub's allowance.
+  - **No local Copilot credit caps.** `DHF_COPILOT_CREDIT_CAP`, `DHF_COPILOT_CREDITS_PER_RUN`, `DHF_COPILOT_CREDITS_PER_1K` and the `out/ledger.json` reservation ledger are removed. Copilot's own plan limit is the only cap; commands print the credits they used and manifests keep `copilot_credits`.
+  - **Copilot and mock only.** The OpenAI and Anthropic adapters, their price table (`specs/llm/prices.yaml`), the dollar budget guards (`DHF_MAX_USD_PER_RUN`, `DHF_BUILD_BUDGET_USD`, `DHF_PROVIDER_BUDGET_USD`, `DHF_HARD_CAP_USD_*`) and the `openai`/`anthropic` dependencies are removed. `tools/demo.py --live` uses Copilot.
+  - **Kept:** the response cache, claim validation and citations, ADO read-only, tracked changes and approvals, PAT encryption, GitHub sign-in and project members, and the one-time access link.
+  - An empty `DHF_PROVIDER` means the defaults: the workspace reviews with Copilot, the command line runs offline.
+- **Consequences:** No AI settings are needed beyond a Copilot sign-in. Nothing stops a long run before Copilot's own limit, so watch the Copilot allowance in Settings. AGENTS.md rules 6–8 were updated to match.

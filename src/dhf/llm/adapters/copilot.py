@@ -1,7 +1,6 @@
 """GitHub Copilot SDK transport: one tool-less session per request."""
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -40,17 +39,17 @@ def _with_client(work: Callable[[CopilotClient], Awaitable[Any]], token: str | N
     return asyncio.run(run())
 
 
-async def _fingerprint(client: CopilotClient) -> str:
+async def _login(client: CopilotClient) -> str:
     status = await client.get_auth_status()
     if not status.is_authenticated or not status.login:
         raise ValueError("Sign in to GitHub Copilot first (gh auth login)")
-    return hashlib.sha256(f"copilot\0{status.host}\0{status.login}".encode()).hexdigest()
+    return status.login
 
 
-def destination_fingerprint(token: str | None = None) -> str:
-    """Identify the signed-in GitHub account without naming it."""
+def copilot_login(token: str | None = None) -> str:
+    """The GitHub account Copilot signs in as with this token."""
     try:
-        return _with_client(_fingerprint, token)
+        return _with_client(_login, token)
     except ValueError:
         raise
     except Exception as exc:
@@ -95,13 +94,8 @@ class CopilotAdapter:
         pack: dict,
         limit: int,
         schema: dict | None = None,
-        account: str | None = None,
     ) -> dict:
-        """`account`: required sign-in fingerprint, checked on the client that sends.
-
-        The SDK has no temperature or output-limit setting, so `limit` only sizes the
-        credit reservation made by the caller.
-        """
+        """The SDK has no temperature or output-limit setting, so `limit` is unused."""
         usage: list[AssistantUsageData] = []
 
         async def ask(client: CopilotClient, mode: str) -> str | None:
@@ -134,8 +128,6 @@ class CopilotAdapter:
 
         async def work(client: CopilotClient) -> str | None:
             nonlocal used
-            if account and await _fingerprint(client) != account:
-                raise DraftingUnavailable("account_not_cleared", "copilot")
             try:
                 return await ask(client, used)
             except Exception as exc:
@@ -164,7 +156,7 @@ class CopilotAdapter:
             raise DraftingUnavailable("unparseable", "copilot") from None
         if not isinstance(output, dict):
             raise DraftingUnavailable("invalid_schema", "copilot")
-        # Credits stay unknown (and stay reserved) unless every model call reported them.
+        # Credits stay unknown unless every model call reported them.
         billed = usage and all(call.copilot_usage for call in usage)
         output["_credits"] = (
             sum(call.copilot_usage.total_nano_aiu for call in usage) / 1e9 if billed else None

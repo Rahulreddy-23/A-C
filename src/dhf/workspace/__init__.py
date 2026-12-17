@@ -529,8 +529,7 @@ class Workspace:
         return self.record_github_check(actor, slot, {**me, "at": now(), "ok": True}, "tested")
 
     def check_copilot(self, actor: str) -> dict:
-        """Whether Copilot takes the token, whether that account is cleared for company
-        evidence, and GitHub's own count of this month's Copilot requests."""
+        """Whether Copilot takes the token, and GitHub's own count of this month's requests."""
         self.require_member(actor)
         token = self.github_token("copilot")
         if token is None:
@@ -538,21 +537,14 @@ class Workspace:
         from dhf.llm.adapters import copilot
 
         try:
-            fingerprint = copilot.destination_fingerprint(token)
+            login = copilot.copilot_login(token)
         except ValueError as error:
             raise WorkspaceError(422, str(error)) from None
         try:
             allowance = copilot.copilot_allowance(token)
         except ValueError:
-            allowance = None  # unknown, never zero; drafting does not depend on it
-        cleared = setting("DHF_REAL_DATA_DESTINATION_SHA256").lower()
-        result = {
-            "ok": True,
-            "cleared": fingerprint in [value.strip() for value in cleared.split(",")],
-            "fingerprint": fingerprint,
-            "allowance": allowance,
-            "at": now(),
-        }
+            allowance = None  # unknown, never zero; reviews do not depend on it
+        result = {"ok": True, "login": login, "allowance": allowance, "at": now()}
         return self.record_github_check(actor, "copilot", {"copilot": result}, "checked_copilot")
 
     def ai_provider(self) -> str | None:

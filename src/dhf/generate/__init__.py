@@ -17,7 +17,7 @@ from dhf.config import setting
 from dhf.generate.knowledge import KNOWLEDGE_PARAM, knowledge_evidence
 from dhf.generate.validator import ID_PATTERN, validate_claims
 from dhf.graph.queries import fingerprint, prompt_pack, query
-from dhf.llm import LLM, BudgetExceeded, canonical
+from dhf.llm import LLM, canonical
 from dhf.llm.errors import DraftingUnavailable
 from dhf.llm.tokens import estimate_tokens
 from dhf.models import strict_output_schema
@@ -100,12 +100,6 @@ def manifest_template(manifest: dict) -> str:
     """The template a document was generated from; manifests that predate template sets
     recorded no path and always used the default spec."""
     return manifest["template_spec"].get("path") or f"specs/documents/{manifest['doc_id']}.yaml"
-
-
-def require_synthetic(graph: dict, llm: LLM) -> None:
-    """External providers draft only from fully synthetic evidence. Facts derive from the
-    whole graph, so a pack with no evidence items must not slip past the per-item check."""
-    llm.require_evidence_access(graph["artifacts"])
 
 
 def load_prompt(reference: str) -> dict:
@@ -496,16 +490,12 @@ def prepare_ai(section: dict, pack: dict) -> tuple[dict, list[dict], dict]:
 
 
 def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict:
-    if section["mode"] == "ai":
-        require_synthetic(graph, llm)
     pack = section_pack(section, graph, params)
     responses = []
     prompts = []
     tier = section.get("model_tier", "default")
     answered: list[str] = []
     model = {"provider": llm.provider, "name": llm.model_for(tier), "tier": tier}
-    if section["mode"] == "ai" and llm.real_data_approval:
-        model["real_data_approval"] = llm.real_data_approval
     if section["mode"] == "ai":
         prompt = load_prompt(section["prompt"])
         prompts = [{k: prompt[k] for k in ("id", "version", "sha256")}]
@@ -533,21 +523,12 @@ def generate_section(section: dict, graph: dict, params: dict, llm: LLM) -> dict
                 responses.append(validate_claims(raw, validation_pack, section["allowed_kinds"]))
         except DraftingUnavailable as exc:
             return {**finish_section(section, pack, [], prompts, exc.details), "model": model}
-        except (BudgetExceeded, ValidationError, json.JSONDecodeError, ValueError) as exc:
-            reason = (
-                "budget_exceeded"
-                if isinstance(exc, BudgetExceeded)
-                else (
-                    "evidence_over_budget"
-                    if isinstance(exc, EvidenceOverBudget)
-                    else "invalid_output"
-                )
-            )
+        except (ValidationError, json.JSONDecodeError, ValueError) as exc:
+            over = isinstance(exc, EvidenceOverBudget)
+            reason = "evidence_over_budget" if over else "invalid_output"
             failure = DraftingUnavailable(reason, llm.provider, error_type=type(exc).__name__)
             failure.details["internal_message"] = (
-                str(exc)
-                if isinstance(exc, (BudgetExceeded, EvidenceOverBudget))
-                else "Generated output failed local parsing or validation"
+                str(exc) if over else "Generated output failed local parsing or validation"
             )
             return {**finish_section(section, pack, [], prompts, failure.details), "model": model}
     result = {**finish_section(section, pack, responses, prompts), "model": model}
@@ -623,7 +604,6 @@ def generate_document(
         if definition.get("required") and not params.get(key):
             raise ValueError("Missing required parameter: " + key)
     llm = llm or LLM(provider)
-    require_synthetic(graph, llm)  # before any folder hand-off writes request files
     start = time.monotonic()
     initial_cost, initial_hits, initial_calls = llm.run_spend, llm.hits, llm.calls
     expanded = expand_sections(spec, graph)
@@ -643,7 +623,6 @@ def generate_document(
         "model": {
             "provider": llm.provider,
             "name": llm.model,  # sections record the models that answered
-            **({"real_data_approval": llm.real_data_approval} if llm.real_data_approval else {}),
         },
         "llm_cost_usd": 0 if llm.provider == "copilot" else llm.run_spend - initial_cost,
         **({"copilot_credits": llm.run_spend - initial_cost} if llm.provider == "copilot" else {}),

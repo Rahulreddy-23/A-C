@@ -248,11 +248,7 @@ class FakeLLM:
 
     def __init__(self, edits: list[dict]) -> None:
         self.edits = edits
-        self.access: list[list[dict]] = []
         self.packs: list[dict] = []
-
-    def require_evidence_access(self, artifacts: list[dict]) -> None:
-        self.access.append(artifacts)
 
     def generate(self, prompt_id, version, prompt, pack, max_tokens, output_schema=None) -> dict:
         self.packs.append(pack)
@@ -336,8 +332,7 @@ def test_ai_review_findings_reach_the_redline_and_reruns_keep_decisions(review_w
     first = ws.ai_review("owner", "sad", llm)
     assert first["proposed"] == 2 and first["reviewed_parts"] == 1
     assert [r["reason"] for r in first["rejected"]] == ["quote_not_in_document"]
-    # The reviewed document is never its own evidence, so only synthetic evidence is sent.
-    assert llm.access == [[{"attributes": {"synthetic": True}}]]
+    # The reviewed document is never its own evidence.
     sent = {e["id"] for pack in llm.packs for e in pack["evidence"]}
     assert not any(i.startswith("DOC-") for i in sent)
     ai = {

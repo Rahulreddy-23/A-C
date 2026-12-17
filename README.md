@@ -198,7 +198,7 @@ Every document page is this review flow; the workspace does not write drafts.
 
 ## Configuration
 
-Settings are read from `.env`, which git ignores and `dhf setup` creates. The defaults work for the browser workspace with the mock AI provider.
+Settings are read from `.env`, which git ignores and `dhf setup` creates. With no AI settings, the browser workspace reviews with GitHub Copilot and the command line runs offline.
 
 | Setting | Purpose |
 |---|---|
@@ -208,7 +208,7 @@ Settings are read from `.env`, which git ignores and `dhf setup` creates. The de
 | `DHF_REVIEW_MAX_CALLS`, `DHF_REVIEW_PART_CHARS` | AI review limits: Copilot calls per review (default 8) and characters per part (default 14000). |
 | `ADO_*`, `APP_ADO_PAT` | Command-line ingest only. The defaults point at the local Azure DevOps mock. |
 
-Enter Azure DevOps and GitHub credentials in the browser, never in `.env`. Other AI credentials go in `.env`.
+Enter Azure DevOps and GitHub credentials in the browser, never in `.env`.
 
 ## Commands
 
@@ -254,9 +254,8 @@ Set `DHF_PROVIDER` in `.env` or choose a provider per command with `--provider`.
 |---|---|
 | `mock` | Offline. Copies source text to test the pipeline, not the prose. |
 | `copilot` | The approved path: GitHub Copilot through the Copilot SDK. Sign in once with `gh auth login`. Uses your Copilot AI credits. |
-| `openai`, `anthropic` | Development rehearsals on **synthetic data only**. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. |
 
-Paid calls go through a cost ledger (`out/ledger.json`) with per-run and total spending caps (Copilot credits are capped per run and per month). Responses are cached, and cache hits are free. Company evidence reaches only GitHub Copilot, and only with a recorded clearance and the fingerprint of the cleared account. Personal API providers require synthetic evidence.
+Responses are cached, and cache hits are free. Your Copilot plan's own monthly limit is the only spending cap; `dhf` prints the credits each command used. BD has cleared GitHub Copilot for project data, so no extra settings are needed.
 
 The Copilot SDK downloads its runtime from GitHub on first use, so the first draft needs network access. It has no temperature setting, so a redraft without the cache can be worded differently.
 
@@ -294,8 +293,8 @@ docs/         specification, decisions, progress and onboarding
 - Counts, coverage, IDs and dates are computed in code, never by AI.
 - Every AI claim is typed and cited, and claims with unknown citations are rejected.
 - Source systems are read-only. The only write is a branch, commit or PR in the docs repository.
-- Only synthetic data goes to external AI APIs.
-- Browser PATs are encrypted in local SQLite. Encryption and provider keys stay in the environment or ignored `.env`.
+- AI runs only on GitHub Copilot, which BD has cleared for project data.
+- Browser PATs are encrypted in local SQLite. The encryption key stays in the ignored `.env`.
 
 The full rulebook for contributors is in [AGENTS.md](AGENTS.md).
 

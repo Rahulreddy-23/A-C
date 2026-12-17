@@ -17,17 +17,14 @@ def test_ado_only_preflight_works_before_copilot_setup(tmp_path, monkeypatch):
     assert office_check.main() == 0
 
 
-def test_office_run_shares_credit_limit_and_forces_read_only(tmp_path, monkeypatch):
+def test_office_run_drafts_each_document_read_only(tmp_path, monkeypatch):
     calls = []
 
     def run(args, env=None):
         if env:
             assert env["ADO_READ_ONLY"] == "1"
         if args[1] == "generate":
-            calls.append((args[2], float(env["DHF_COPILOT_CREDITS_PER_RUN"])))
-            (tmp_path / f"{args[2]}.manifest.json").write_text(
-                json.dumps({"copilot_credits": 3.0}), encoding="utf-8", newline="\n"
-            )
+            calls.append((args[2], args[args.index("--provider") + 1]))
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(real_run, "OUT", tmp_path)
@@ -35,12 +32,10 @@ def test_office_run_shares_credit_limit_and_forces_read_only(tmp_path, monkeypat
     monkeypatch.setattr(real_run.subprocess, "run", run)
     monkeypatch.setattr(real_run, "DOCS", str(tmp_path))
     monkeypatch.setenv("DHF_CACHE_ROOT", str(tmp_path))
-    monkeypatch.setenv("DHF_PROVIDER", "copilot")
-    monkeypatch.setenv("DHF_COPILOT_CREDITS_PER_RUN", "5")
     monkeypatch.setenv("ADO_READ_ONLY", "0")
     monkeypatch.setattr("sys.argv", ["real_run", "--docs", "sstr,sad"])
     real_run.main()
-    assert calls == [("sstr", 5), ("sad", 2)]
+    assert calls == [("sstr", "copilot"), ("sad", "copilot")]
 
 
 def test_review_sheet_preserves_verdicts_only_for_same_revision(tmp_path):

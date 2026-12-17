@@ -147,7 +147,7 @@ const ICON = {
   x: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
   dash: 'M4.5 8h7'
 };
-const AI_NAME = {mock: 'Offline rules', copilot: 'GitHub Copilot', anthropic: 'Anthropic', openai: 'OpenAI'};
+const AI_NAME = {mock: 'Offline rules', copilot: 'GitHub Copilot'};
 const daysLeft = iso => iso ? Math.ceil((new Date(iso) - Date.now()) / 86400000) : null;
 const expiryText = d => d < 0 ? 'Expired' : d === 0 ? 'Expires today' : 'Expires in ' + plural(d, 'day');
 const shortDate = iso => new Date(iso).toLocaleDateString([], {day: 'numeric', month: 'short', year: 'numeric'});
@@ -2185,8 +2185,6 @@ function tokenCard(slot, rows) {
     flash = {text, tone: 'ok'};
     render(false);
   }, fail);
-  const copy = cp ? h('button', {class: 'btn quiet icon', type: 'button', 'aria-label': 'Copy the full fingerprint', title: 'Copy the full fingerprint'}, icon(ICON.copy, 14)) : null;
-  copy?.addEventListener('click', () => navigator.clipboard?.writeText(cp.fingerprint).then(() => say(status, 'Fingerprint copied.', 'ok'), () => say(status, cp.fingerprint)));
   const checks = [
     c.ok ? checkRow('ok', 'Token works', 'Signed in to GitHub as @' + c.login + ' · ' + when(c.at)) : checkRow('na', 'Token works', 'Select Test to check it.'),
     // GET /user cannot show SSO: a repository read can, and records it on the repository token.
@@ -2194,10 +2192,7 @@ function tokenCard(slot, rows) {
       : c.sso === 'required' ? checkRow('no', 'SSO', 'The organization requires SSO for this token. Authorize it in GitHub, then read again.')
       : checkRow('na', 'SSO', 'Checked when a repository is first read.')];
   if (slot === 'copilot') checks.push(
-    cp ? checkRow('ok', 'GitHub Copilot', 'Copilot accepted this token · ' + when(cp.at)) : checkRow('na', 'GitHub Copilot', 'Select Check Copilot.'),
-    !cp ? checkRow('na', 'Cleared for company data', 'Checked with Check Copilot.')
-      : checkRow(cp.cleared ? 'ok' : 'no', 'Cleared for company data', cp.cleared ? 'This account may receive company evidence. Fingerprint ' : 'Not the cleared account: only synthetic evidence is sent to it. Fingerprint ',
-        h('span', {class: 'mono', text: cp.fingerprint.slice(0, 4) + '…' + cp.fingerprint.slice(-4)}), copy));
+    cp ? checkRow('ok', 'GitHub Copilot', 'Copilot accepted this token' + (cp.login ? ' as @' + cp.login : '') + ' · ' + when(cp.at)) : checkRow('na', 'GitHub Copilot', 'Select Check Copilot.'));
   const allowance = slot !== 'copilot' ? null : !cp ? h('p', {class: 'muted', text: 'Select Check Copilot to see this month\'s Copilot requests.'})
     : !cp.allowance ? h('p', {class: 'muted', text: 'GitHub did not report an allowance. Select Check Copilot to try again.'})
     : h('div', {class: 'quota'}, h('h3', {text: 'Copilot requests this month'}), h('p', {class: 'help', text: 'GitHub\'s own count for this account, read ' + when(cp.at) + '.'}),
@@ -2279,7 +2274,7 @@ async function settingsPage(tab) {
       section(d.archived ? 'Restore' : 'Archive', null, h('p', {class: 'lead', text: 'Archiving hides the project from the switcher. Its evidence, drafts and approvals stay on this computer, and All projects can restore it.'}), d.release ? archive : h('p', {class: 'muted', text: 'Save the project details first.'}))];
   }
   if (tab === 'ai') {
-    const ai = data.ai, b = ai.budget || {}, id = ai.identity;
+    const ai = data.ai, id = ai.identity;
     const status = h('p', {class: 'note'});
     const shown = flash ? note(flash.text, flash.tone) : null;
     flash = null;
@@ -2298,7 +2293,6 @@ async function settingsPage(tab) {
     const who = {github_sign_in: 'your GitHub sign-in', project_token: 'the project Copilot token', environment: 'the token in .env'}[id.kind];
     const cp = data.github.find(g => g.slot === 'copilot'), checked = cp?.checked.copilot;
     const main = allowanceMain(checked?.allowance);
-    const cap = 'remaining_credits' in b ? b.remaining_credits.toFixed(1) + ' of ' + b.hard_cap_credits + ' credits left this month' : 'remaining_usd' in b ? '$' + b.remaining_usd.toFixed(2) + ' of $' + b.hard_cap_usd.toFixed(2) + ' left' : '—';
     const copilot = ai.provider === 'copilot';
     return [head('Settings', 'Choose whether this project drafts with offline rules or GitHub Copilot, and review the built-in guardrails.'), tabs, shown,
       h('div', {class: 'cols'},
@@ -2308,13 +2302,10 @@ async function settingsPage(tab) {
           h('dl', {class: 'kv', style: 'margin-top:16px'},
             h('dt', {text: 'Drafting as'}), h('dd', {}, !copilot ? 'No account: nothing leaves this computer.' : who ? [id.login ? '@' + id.login + ' with ' : 'With ', who, ' ', h('span', {class: 'mono', text: id.mask})] : ['No Copilot identity yet. ', h('a', {href: at('github'), text: 'Add a Copilot token'})]),
             copilot ? [h('dt', {text: 'Model'}), h('dd', {text: ai.model || 'Chosen by Copilot (Auto)'})] : null,
-            copilot ? [h('dt', {text: 'GitHub allowance'}), h('dd', {}, main ? allowanceText(main) : ['Not read yet. ', h('a', {href: at('github'), text: 'Check Copilot on the GitHub page'})])] : null,
-            copilot ? [h('dt', {text: 'This app\'s cap'}), h('dd', {class: 'num', text: cap})] : null,
-            copilot ? h('dt', {text: 'Company data'}) : null, copilot ? h('dd', {}, checked ? [h('span', {class: 'badge ' + (checked.cleared ? 'ok' : ''), text: checked.cleared ? 'Cleared' : 'Not cleared'}), checked.cleared ? ' this account may receive company evidence' : ' only synthetic evidence is sent to this account'] : ai.real_data_approval || 'Not recorded') : null))),
+            copilot ? [h('dt', {text: 'GitHub allowance'}), h('dd', {}, main ? allowanceText(main) : ['Not read yet. ', h('a', {href: at('github'), text: 'Check Copilot on the GitHub page'})])] : null))),
         h('div', {}, section('Guardrails', 'always on', h('ul', {class: 'rows'},
-          h('li', {text: 'Every AI call goes through the cost ledger, the response cache, the claim validator and the data guard.'}),
+          h('li', {text: 'Every AI call goes through the response cache and the claim validator.'}),
           h('li', {text: 'Numbers, IDs and coverage come from code. The AI only writes prose around them.'}),
-          h('li', {text: 'Personal OpenAI and Anthropic keys never receive company evidence; only the cleared GitHub Copilot account can.'}),
           h('li', {text: 'Offline rules run only the rule checks (missing sections, unreferenced requirements, unknown IDs, placeholders); no AI edits.'})))))];
   }
 }

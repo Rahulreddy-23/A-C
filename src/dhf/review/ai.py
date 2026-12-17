@@ -2,8 +2,10 @@
 
 The model reads one part of the document next to the evidence that concerns it and proposes
 edits on the document's own sentences. Code accepts an edit only when its quoted text occurs
-exactly once in the document, every cited ID is in the evidence it was given, and every
-number it writes already appears in the quoted text, the part or the cited evidence.
+exactly once in the document, every cited ID is in the evidence it was given, every
+number it writes already appears in the quoted text, the part or the cited evidence, and
+(ADR-057) a text change cites evidence, changes more than case or punctuation and keeps
+most of the sentence it corrects. Uncited observations stay comments.
 Accepted edits become proposed findings; a person approves them before any redline.
 """
 
@@ -22,6 +24,7 @@ STOP = frozenset(
 )
 ACTIONS = {"replace": "replace", "insert_after": "insert_paragraph", "comment": "comment"}
 MIN_FIND = 12  # shorter quotes are rarely unique and place badly in Word
+MIN_KEPT = 0.5  # a replace keeping fewer of the quote's words is a rewrite, not a correction
 
 
 def skip_sections() -> re.Pattern[str]:
@@ -77,6 +80,16 @@ def _words(text: str) -> set[str]:
     return {w for w in WORD_RE.findall(text.lower()) if w not in STOP}
 
 
+def _plain(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text.casefold())
+
+
+def _kept(find: str, text: str) -> float:
+    """Share of the quote's words the replacement keeps (1.0 when the quote has none)."""
+    old = _words(find)
+    return len(old & _words(text)) / len(old) if old else 1.0
+
+
 def relevant_evidence(
     part: list[dict], graph: dict, limit: int = 12, body_chars: int = 1200
 ) -> list[dict]:
@@ -122,10 +135,14 @@ def check_edits(raw: dict, part: list[dict], all_text: list[str], evidence: list
             reason = "quote_not_in_document"
         elif sum(t.count(find) for t in all_text) != 1:
             reason = "quote_not_unique"
-        elif edit["action"] != "comment" and (not text or text == find.strip()):
-            reason = "no_change"
+        elif edit["action"] != "comment" and (not text or _plain(text) == _plain(find)):
+            reason = "no_change"  # also case, spacing or punctuation alone
         elif set(edit["citations"]) - ids:
             reason = "unknown_citation"
+        elif edit["action"] != "comment" and (not cited or edit["kind"] == "suggested"):
+            reason = "no_evidence"  # only evidence may change the text; the rest is a comment
+        elif edit["action"] == "replace" and _kept(find, text) < MIN_KEPT:
+            reason = "rewrite"
         elif (
             {i.rstrip(".") for i in ID_PATTERN.findall(text)}
             - ids
@@ -185,7 +202,7 @@ def review_document(
     (without IDs), what was rejected and which parts were not reached."""
     from dhf.generate import load_prompt
 
-    prompt = load_prompt("review.edits@1")
+    prompt = load_prompt("review.edits@2")
     items = paragraphs(blocks)
     all_text = [p["text"] for p in items]
     chunks = parts(items, part_chars)

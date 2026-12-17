@@ -267,6 +267,7 @@ def test_check_edits_keeps_only_placeable_cited_edits() -> None:
     evidence = [
         {"id": "SRS-001", "type": "software_req", "title": "Occlusion alarm", "body": "Within 3 s."}
     ]
+    cited = {"kind": "sourced", "citations": ["SRS-001"], "confidence": None}
     raw = {
         "edits": [
             edit(
@@ -276,7 +277,7 @@ def test_check_edits_keeps_only_placeable_cited_edits() -> None:
                 citations=["SRS-001"],
                 confidence=None,
             ),
-            edit("The Alarm Manager raises", "The Alarm Manager raises 5 alarms"),
+            edit("The Alarm Manager raises", "The Alarm Manager raises 5 alarms", **cited),
             edit("The pump stops on occlusion.", "The pump stops at once on occlusion."),
             edit("this sentence is not in the document", "anything"),
             edit(
@@ -286,13 +287,28 @@ def test_check_edits_keeps_only_placeable_cited_edits() -> None:
             ),
             edit("Alarm", "Alert"),
             edit("The Alarm Manager raises an", "The Alarm Manager raises an"),
-            edit("Manager raises an audible", "Manager raises an audible alarm per SRS-777"),
+            edit(
+                "Manager raises an audible", "Manager raises an audible alarm per SRS-777", **cited
+            ),
             edit(
                 "The Alarm Manager raises an audible",
                 action="comment",
                 kind="sourced",
                 confidence=None,
             ),
+            # ADR-057: case or punctuation alone is no change.
+            edit("audible alarm within 2 seconds", "Audible Alarm within 2 seconds.", **cited),
+            # Text changes need evidence; an uncited or "suggested" one is dropped.
+            edit("The Alarm Manager raises an audible alarm", "The Alarm Manager sounds an alarm"),
+            edit(
+                "raises an audible alarm within",
+                "raises a clear audible alarm within",
+                citations=["SRS-001"],
+            ),
+            # A replace that throws the sentence away is a rewrite, not a correction.
+            edit("The Alarm Manager raises an audible alarm", "Occlusion stops delivery", **cited),
+            # An uncited observation may still be a comment for a person to resolve.
+            edit("The Alarm Manager raises an audible alarm", action="comment"),
         ]
     }
     checked = check_edits(raw, part, all_text, evidence)
@@ -304,11 +320,16 @@ def test_check_edits_keeps_only_placeable_cited_edits() -> None:
         "quote_too_short",
         "no_change",
         "unknown_id_in_text",
+        "no_change",
+        "no_evidence",
+        "no_evidence",
+        "rewrite",
     ]
-    sourced, comment = checked["edits"]
+    sourced, comment, note = checked["edits"]
     assert sourced["kind"] == "sourced" and sourced["heading"] == "Alarms"
     # Sourced with no citation becomes inferred and gets a default confidence.
     assert comment["kind"] == "inferred" and comment["confidence"] == 0.5
+    assert note["action"] == "comment" and note["citations"] == []
 
 
 def test_ai_review_findings_reach_the_redline_and_reruns_keep_decisions(review_ws) -> None:
@@ -320,11 +341,15 @@ def test_ai_review_findings_reach_the_redline_and_reruns_keep_decisions(review_w
             edit(
                 "handling details are TBD pending verification",
                 "handling details follow the alarm priority table",
+                kind="inferred",
+                citations=["COMP-04"],
             ),
             edit(
                 "It covers SRS-001 occlusion detection",
                 action="insert_after",
                 text="The Alarm Manager reports each occlusion alarm to the operator.",
+                kind="inferred",
+                citations=["COMP-04"],
             ),
             edit("nothing like this is in the document", "anything"),
         ]

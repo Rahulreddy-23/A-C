@@ -492,3 +492,11 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - **Kept:** the response cache, claim validation and citations, ADO read-only, tracked changes and approvals, PAT encryption, GitHub sign-in and project members, and the one-time access link.
   - An empty `DHF_PROVIDER` means the defaults: the workspace reviews with Copilot, the command line runs offline.
 - **Consequences:** No AI settings are needed beyond a Copilot sign-in. Nothing stops a long run before Copilot's own limit, so watch the Copilot allowance in Settings. AGENTS.md rules 6–8 were updated to match.
+
+## ADR-057 — AI review edits must rest on evidence (2026-12-17)
+
+- **Context:** The owner found the AI review proposing edits with no basis: a replace citing nothing, case-only changes, and correct sentences rewritten into requirement wording. The prompt let "suggested" clarity edits change the text, and its "at most 10 edits" read as a quota.
+- **Decision:**
+  - **Code (`check_edits`)** drops three more kinds of edit: `no_change` now also covers changes of case, spacing or punctuation alone; `no_evidence` is a `replace` or `insert_after` with no valid citation, or of kind `suggested`; `rewrite` is a `replace` keeping fewer than half of the quote's words (`MIN_KEPT`). Comments may still stand without citations, since they change nothing.
+  - **Prompt `review.edits@2`:** an empty answer is a good answer; only cited evidence may change the text; missing requirements are inserted, never replaced; consistency and terminology findings are comments; no capitalisation-, spelling- or grammar-only edits, and no edits to list labels or test titles.
+- **Consequences:** Fewer, better-founded tracked changes. Within-document inconsistencies arrive as comments for a person to fix. Cached `review.edits@1` answers are not reused.

@@ -300,43 +300,12 @@ def test_assessability_is_declared_by_sources_not_guessed_from_links(tmp_path) -
     assert not [f for f in gaps(baseline) if f["rule"] in ("G01", "G04", "G08")]
 
 
-def test_external_providers_never_draft_from_company_evidence(tmp_path) -> None:
-    import pytest
-
+def test_copilot_drafts_imported_documents_with_no_extra_settings(tmp_path) -> None:
     from dhf.generate import generate_document
     from dhf.llm import LLM
 
-    class Recorder:
-        calls = 0
-
-        def complete(self, *args, **kwargs):
-            Recorder.calls += 1
-            raise AssertionError("company evidence reached the provider")
-
-    (tmp_path / "docs").mkdir()
-    build(tmp_path / "docs")
-    (tmp_path / "docs" / "Test_Cases.csv").unlink()  # facts-only packs: no evidence items
-    graph, _ = import_folder(tmp_path / "docs", PROFILE)
-    llm = LLM("copilot", tmp_path / "llm", Recorder())
-    with pytest.raises(ValueError, match="exclusively synthetic"):
-        generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    assert Recorder.calls == 0
-
-
-def test_recorded_clearance_unlocks_company_evidence_for_the_cleared_account_only(
-    tmp_path, monkeypatch
-) -> None:
-    import pytest
-
-    from dhf.generate import generate_document
-    from dhf.llm import LLM
-    from dhf.llm.adapters import copilot
-
-    cleared, accounts = "a" * 64, []
-
-    class Cleared:
-        def complete(self, model, prompt, pack, limit, schema=None, account=None):
-            accounts.append(account)
+    class Copilot:
+        def complete(self, model, prompt, pack, limit, schema=None):
             return {
                 "claims": [],
                 "_model": "company-model",
@@ -344,33 +313,15 @@ def test_recorded_clearance_unlocks_company_evidence_for_the_cleared_account_onl
                 "_usage": {"input_tokens": 10, "output_tokens": 5},
             }
 
-    class Personal:
-        def complete(self, *args, **kwargs):
-            raise AssertionError("company evidence reached a personal model API")
-
     (tmp_path / "docs").mkdir()
     build(tmp_path / "docs")
     graph, _ = import_folder(tmp_path / "docs", PROFILE)
-    monkeypatch.setenv("DHF_REAL_DATA_APPROVAL", "BD-CLEARANCE-TEST")
-    for provider in ("anthropic", "openai"):
-        llm = LLM(provider, tmp_path / provider, Personal())
-        with pytest.raises(ValueError, match="exclusively synthetic"):
-            generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    llm = LLM("copilot", tmp_path / "company", Cleared())
-    monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: "b" * 64)
-    monkeypatch.setenv("DHF_REAL_DATA_DESTINATION_SHA256", cleared)
-    with pytest.raises(ValueError, match="does not match"):
-        generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    assert not accounts
-
-    monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: cleared)
+    llm = LLM("copilot", tmp_path / "company", Copilot())
     result = generate_document("sstr", graph, {"release": "1"}, out=tmp_path / "out", llm=llm)
-    # Every company request carries the account the adapter must re-check before sending.
-    assert accounts and set(accounts) == {cleared}
-    assert result["manifest"]["model"]["real_data_approval"] == "BD-CLEARANCE-TEST"
     drafted = [s for s in result["manifest"]["sections"] if s["mode"] == "ai"]
-    assert all(s["status"] == "draft" for s in drafted)
-    assert all(s["model"]["real_data_approval"] == "BD-CLEARANCE-TEST" for s in drafted)
+    assert drafted and all(s["status"] == "draft" for s in drafted)
+    assert "real_data_approval" not in result["manifest"]["model"]
+    assert result["manifest"]["copilot_credits"] > 0
 
 
 def test_explorer_meets_the_dom_harness_contract(tmp_path) -> None:

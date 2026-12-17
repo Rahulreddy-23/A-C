@@ -802,3 +802,19 @@ node --check specs/render/workspace/app.js  →  OK
 ```
 
 Known issues: the AI review's run summary ("proposed N edits from M parts") is kept in memory, so it disappears from the page after a server restart; the findings themselves persist. Edits are only as good as the evidence: with no requirement items that share words with a part, the model can only flag wording and consistency. Pending live verification: SAD (24 MB) and SSTR reviews with Copilot.
+
+### Hackathon simplification (ADR-056) — 2026-12-17
+
+Removed on the owner's request: the company-data approval and account fingerprint, the local Copilot credit caps and ledger, and the OpenAI/Anthropic providers with their dollar budgets. Kept the cache, claim validation, ADO read-only, approvals and redline.
+
+Evidence:
+
+```
+uv run pytest -q  →  279 passed in 188.31s (20 tests of removed features deleted or rewritten)
+uv run ruff check . --extend-exclude "Frontend Proj"  →  All checks passed!
+uv run ruff format --check . --extend-exclude "Frontend Proj"  →  already formatted
+node --check specs/render/workspace/app.js  →  OK
+Live Copilot call on fictional evidence with no approval settings  →  claims: 1 | model: mai-code-2-flash (fusion:standard) | credits: 0.0054
+```
+
+Known issues: existing cached AI responses were keyed with the old fields, so the first AI review after this change calls Copilot again.

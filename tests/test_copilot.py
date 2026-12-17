@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from copilot.session_events import AssistantUsageData
 
-from dhf.llm import LLM, BudgetExceeded
+from dhf.llm import LLM
 from dhf.llm.adapters import copilot
 from dhf.llm.errors import DraftingUnavailable
 
@@ -18,7 +18,7 @@ PACK = {
 
 
 def fake_client(
-    monkeypatch, content='{"claims": []}', nano: float | None = 3_000_000.0, login="cleared"
+    monkeypatch, content='{"claims": []}', nano: float | None = 3_000_000.0, login="pump-dev"
 ):
     """Stand in for the SDK client; returns what each session was asked to do."""
     seen: dict = {"sessions": [], "sent": []}
@@ -61,7 +61,7 @@ def fake_client(
     return seen
 
 
-def test_request_is_tool_less_and_settles_reported_credits(tmp_path, monkeypatch):
+def test_request_is_tool_less_and_counts_reported_credits(tmp_path, monkeypatch):
     seen = fake_client(monkeypatch)
     llm = LLM("copilot", tmp_path)
     assert llm.generate("test", 1, "Write claims", PACK, 100) == {"claims": []}
@@ -74,48 +74,29 @@ def test_request_is_tool_less_and_settles_reported_credits(tmp_path, monkeypatch
     assert llm.last_model == "gpt-test (fusion:standard)"
     assert llm.generate("test", 1, "Write claims", PACK, 100) == {"claims": []}
     assert (llm.calls, llm.hits, llm.last_model) == (1, 1, "gpt-test (fusion:standard)")
-    status = llm.budget_status()
-    assert status["actual_credits"] == pytest.approx(0.003)
-    assert status["reserved_credits"] == pytest.approx(0)
     assert llm.run_spend == pytest.approx(0.003)
-    assert LLM.credit_month() in json.loads((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert not (tmp_path / "ledger.json").exists()
 
 
 @pytest.mark.parametrize(("content", "reason"), [("", "empty_output"), ("{", "unparseable")])
-def test_bad_replies_keep_the_reservation(tmp_path, monkeypatch, content, reason):
+def test_bad_replies_fail_with_a_named_reason(tmp_path, monkeypatch, content, reason):
     fake_client(monkeypatch, content=content)
     llm = LLM("copilot", tmp_path)
     with pytest.raises(DraftingUnavailable) as error:
         llm.generate("test", 1, "Write claims", PACK, 100)
     assert error.value.details["reason"] == reason
-    assert llm.budget_status()["reserved_credits"] > 0
 
 
-def test_unreported_credits_stay_reserved(tmp_path, monkeypatch):
-    fake_client(monkeypatch, nano=None)
-    llm = LLM("copilot", tmp_path)
-    llm.generate("test", 1, "Write claims", PACK, 100)
-    status = llm.budget_status()
-    assert status["actual_credits"] == 0
-    assert status["reserved_credits"] > 0
-
-
-def test_credit_cap_stops_before_sending_and_cannot_exceed_one_seat(tmp_path, monkeypatch):
+def test_company_evidence_needs_no_extra_settings(tmp_path, monkeypatch):
     seen = fake_client(monkeypatch)
-    monkeypatch.setenv("DHF_COPILOT_CREDIT_CAP", "0.001")
-    with pytest.raises(BudgetExceeded):
-        LLM("copilot", tmp_path).generate("test", 1, "Write claims", PACK, 100)
-    assert not seen["sent"]
-    monkeypatch.setenv("DHF_COPILOT_CREDIT_CAP", "99999")
-    assert LLM("copilot", tmp_path).budget_status()["hard_cap_credits"] == 1900
+    pack = {**PACK, "evidence": [{"id": "SRS-021", "body": "Occlusion", "attributes": {}}]}
+    assert LLM("copilot", tmp_path).generate("test", 1, "Write claims", pack, 100)
+    assert seen["sent"]
 
 
-def test_adapter_refuses_an_uncleared_account_before_sending(monkeypatch):
-    seen = fake_client(monkeypatch, login="someone-else")
-    with pytest.raises(DraftingUnavailable) as error:
-        copilot.CopilotAdapter().complete("auto", "p", PACK, 100, account="0" * 64)
-    assert error.value.details["reason"] == "account_not_cleared"
-    assert not seen["sessions"] and not seen["sent"]
+def test_copilot_login_names_the_signed_in_account(monkeypatch):
+    fake_client(monkeypatch)
+    assert copilot.copilot_login("user-token") == "pump-dev"
 
 
 def test_fusion_levels_follow_the_section_tier_and_fall_back(tmp_path, monkeypatch):

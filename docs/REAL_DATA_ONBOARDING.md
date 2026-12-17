@@ -1,9 +1,8 @@
 # Onboard a real project
 
-Company evidence stays on the machine:
+Company evidence stays on the machine, except what the AI review sends to GitHub Copilot:
 - **Locally:** the deterministic steps (import, gaps, RTM, explorer) run with `DHF_PROVIDER=mock`.
-- **Personal OpenAI/Anthropic keys:** never receive non-synthetic evidence. The LLM layer refuses it.
-- **The BD tenant transport:** requires the owner and BD clearance reference and the fingerprint of the approved destination. See the [office-laptop guide](OFFICE_LAPTOP_GUIDE.md).
+- **GitHub Copilot:** BD has cleared it for project data; no extra settings. See the [office-laptop guide](OFFICE_LAPTOP_GUIDE.md).
 - **Outputs and the dataset folder:** gitignored.
 
 ## A. Existing DHF documents (works offline today)

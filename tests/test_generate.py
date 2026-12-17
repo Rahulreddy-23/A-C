@@ -179,12 +179,11 @@ def test_exact_url_citations_are_normalized_but_lookalikes_rejected() -> None:
     ]
 
 
-@pytest.mark.parametrize("kind", ["evidence_over_budget", "invalid_output", "budget_exceeded"])
+@pytest.mark.parametrize("kind", ["evidence_over_budget", "invalid_output"])
 def test_local_drafting_failures_have_distinct_safe_reasons(
     tmp_path: Path, monkeypatch, kind: str
 ) -> None:
     import dhf.generate as generation
-    from dhf.llm import BudgetExceeded
 
     section = generation.load_spec("sstr")["sections"][0]
     llm = LLM(root=tmp_path)
@@ -201,8 +200,6 @@ def test_local_drafting_failures_have_distinct_safe_reasons(
     else:
 
         def fail(*args, **kwargs):
-            if kind == "budget_exceeded":
-                raise BudgetExceeded("LLM budget cap reached")
             return {"claims": "malformed"}
 
         monkeypatch.setattr(llm, "generate", fail)

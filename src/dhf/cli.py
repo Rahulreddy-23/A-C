@@ -16,7 +16,7 @@ def resolve_provider(provider: str | None) -> str:
     """An explicit --provider wins; otherwise DHF_PROVIDER from the environment or .env."""
     from dhf.config import setting
 
-    return provider or setting("DHF_PROVIDER", "mock")
+    return provider or setting("DHF_PROVIDER") or "mock"
 
 
 @app.command()
@@ -273,7 +273,7 @@ def generate(
 
     llm = LLM(provider)
     result = generate_document(doc, graph, params, provider, out=Path(documents), llm=llm)
-    report_budget(llm)
+    report_usage(llm)
     report_drafting_failures(result["manifest"]["sections"], debug)
     typer.echo(
         f"{doc}: {len(result['manifest']['sections'])} sections → {documents}/{doc}.md + manifest"
@@ -300,22 +300,9 @@ def generate(
             ado.close()
 
 
-def report_budget(llm: "LLM") -> None:
-    if llm.provider != "mock":
-        budget = llm.budget_status()
-        if llm.provider == "copilot":
-            typer.echo(
-                f"copilot headroom this month: {budget['remaining_credits']:.3f} credits "
-                f"of {budget['hard_cap_credits']:.1f} cap "
-                f"(actual {budget['actual_credits']:.3f}, "
-                f"reserved {budget['reserved_credits']:.3f}); GitHub billing is authoritative"
-            )
-            return
-        typer.echo(
-            f"{budget['provider']} cumulative headroom: ${budget['remaining_usd']:.6f} "
-            f"of ${budget['hard_cap_usd']:.2f} hard cap "
-            f"(actual ${budget['actual_usd']:.6f}, reserved ${budget['reserved_usd']:.6f})"
-        )
+def report_usage(llm: "LLM") -> None:
+    if llm.provider == "copilot":
+        typer.echo(f"copilot credits this run: {llm.run_spend:.3f} (GitHub billing is final)")
 
 
 def report_drafting_failures(sections: list[dict], debug: bool = False) -> None:
@@ -345,7 +332,7 @@ def generate_section_command(
     db: str = "out/evidence.sqlite",
     debug: bool = False,
 ) -> None:
-    """Run one bounded section for the owner's cross-provider quality check."""
+    """Run one bounded section and save its validated claims."""
     provider = resolve_provider(provider)
     import json
     from pathlib import Path
@@ -368,11 +355,11 @@ def generate_section_command(
     llm = LLM(provider)
     result = generate_section(selected, graph, {"release": release}, llm)
     report_drafting_failures([result], debug)
-    report_budget(llm)
+    report_usage(llm)
     target = Path(f"out/cross-provider/{doc}-{section}-{provider}.json")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(result, indent=2), encoding="utf-8", newline="\n")
-    typer.echo(f"{len(result['claims'])} validated claims; ${llm.run_spend:.6f} → {target}")
+    typer.echo(f"{len(result['claims'])} validated claims → {target}")
 
 
 @app.command("check")
@@ -544,7 +531,7 @@ def regenerate_command(
             root,
             llms[provider],
         )
-        report_budget(llms[provider])
+        report_usage(llms[provider])
         typer.echo(f"{doc}: regenerated {len(changed)} sections")
         if open_pr:
             ado = ADO()
@@ -631,7 +618,7 @@ def propose_command(
     ]
     llm = LLM(provider)
     result = propose(graph, manifests, llm=llm)
-    report_budget(llm)
+    report_usage(llm)
     typer.echo(f"{len(result['sections'])} proposal checks → out/proposals/proposals.md + JSON")
 
 
@@ -799,7 +786,7 @@ def verify_support_command(
             f"({report['coverage']['document_eligible']} in document); "
             f"{report['rationale_unverified_count']} rationales unverified; advisory only"
         )
-    report_budget(llm)
+    report_usage(llm)
 
 
 @app.command("explore")

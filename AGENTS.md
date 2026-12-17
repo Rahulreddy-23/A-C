@@ -14,15 +14,15 @@ Read this file and `docs/BRIEF.md` before every task. `docs/BRIEF.md` is the pro
 - **ADO = the local mock by default** (`tools/mock_ado/`, BRIEF §5.5). Start it with `uv run mock-ado serve`; tests start it in-process on a random port.
   - `.env.example` ships working mock defaults: `ADO_BASE_URL=http://localhost:8089/kestrel-org`, `ADO_PROJECT=Kestrel`, and mock tokens for `APP_ADO_PAT` / `SEED_ADO_PAT`. Mock tokens aren't secrets.
   - A real ADO org is optional (M11). Use it only if the owner puts real credentials in `.env`.
-- Paid LLM keys are optional. Without them, use the mock LLM and list the live check under "Pending live verification" in `docs/PROGRESS.md`. Never block on missing credentials.
-- Paid LLM calls go **only** through the `dhf` LLM layer (ledger + cache). Build-time cap: `DHF_BUILD_BUDGET_USD` = 1.50 per provider; the rest is reserved for demo tuning.
+- GitHub Copilot sign-in is optional for development. Without it, use the mock LLM and list the live check under "Pending live verification" in `docs/PROGRESS.md`. Never block on missing credentials.
+- AI calls go **only** through the `dhf` LLM layer (response cache + claim validator).
 
 ## Stack
 
 - Python 3.12, `uv` for environment and dependencies
 - `typer` (CLI), `pydantic` v2 (models), `httpx` (HTTP), stdlib `sqlite3` (evidence store), `jinja2` (templates), `pyyaml`, `python-docx` plus raw OOXML (DOCX and tracked changes)
 - Dev: `pytest`, `respx` (HTTP mocking), `ruff`
-- LLM SDKs: `anthropic`, `openai`, `microsoft-copilot-sdk` (GitHub Copilot) — only inside `src/dhf/llm/adapters/`
+- LLM SDK: `microsoft-copilot-sdk` (GitHub Copilot) — only inside `src/dhf/llm/adapters/`
 - The ADO mock uses stdlib `http.server`.
 - No web framework, ORM, LangChain or vector DB. Ask in the PR before adding any dependency not listed here, and justify it.
 
@@ -44,7 +44,7 @@ src/dhf/
   graph/       SQLite evidence store, named queries, revision tracking
   trace/       RTM, coverage, gap + consistency rules engine
   generate/    template-spec engine, section pipeline, claim validator
-  llm/         provider interface, adapters (copilot, anthropic, openai, mock), cache, budget ledger
+  llm/         provider interface, adapters (copilot, mock), cache
   render/      markdown, docx (incl. tracked changes), diagrams
   review/      docs-repo PR workflow, manifests, baselines, readiness check
   impact/      change detection, staleness, selective regeneration
@@ -78,17 +78,12 @@ out/                 generated artifacts (gitignored)
    - The seeder uses `SEED_ADO_PAT` and refuses to run unless `--confirm-org <name>` matches the configured org.
 4. **Prompts, templates, rules and schemas are data, not code.** They live in `specs/` so they can be reviewed and ported unchanged. No prompt text inside Python beyond trivial glue.
 5. **Each pipeline step is a pure function with JSON-serializable input and output.** One step = one separately runnable call.
-6. **Provider-agnostic LLM layer.** One interface with adapters for GitHub Copilot, Anthropic, OpenAI and `mock`. Copilot is the product's AI path (see docs/DECISIONS.md). Model names come from config. **Tests and CI never call paid APIs.**
-7. **Budget guard.** The owner's **hard cap is $2.50 for Anthropic and $4.00 for OpenAI for the whole hackathon** (set 2026-10-13; OpenAI includes an extra $1.50 for model comparisons). That covers every paid call by Codex, the reviewer and demo runs, cumulatively.
-   - Estimate tokens before every call and enforce a per-run cap (`DHF_MAX_USD_PER_RUN`, default 0.25).
-   - Keep a persisted cumulative ledger (`out/ledger.json`). Codex's own build-time calls stop at `DHF_BUILD_BUDGET_USD` (1.50). Nothing may push actual plus reserved spend past the provider's hard cap: `DHF_HARD_CAP_USD_ANTHROPIC` = 2.50, `DHF_HARD_CAP_USD_OPENAI` = 4.00.
-   - Cache responses by `sha256(prompt_id + prompt_version + model + canonical_json(evidence_pack))`. Cache hits are free.
-   - Temperature 0 where the provider supports it (the Copilot SDK does not).
-   - GitHub Copilot is billed in AI credits, not USD: `DHF_COPILOT_CREDIT_CAP` per month and `DHF_COPILOT_CREDITS_PER_RUN` per run.
-8. **Synthetic data only** goes to external LLM APIs. Never commit real company data. Never read or commit `docs/*.pdf`.
+6. **One LLM layer, two providers.** GitHub Copilot (the product's AI, BD-approved) and `mock` (offline rules and tests). Model names come from config. **Tests and CI never call Copilot.**
+7. **Cache.** Cache responses by `sha256(prompt_id + prompt_version + model + canonical_json(evidence_pack))`. Cache hits are free. Copilot's own plan limit is the only spending cap (ADR-056).
+8. **Company data goes only to GitHub Copilot**, which BD cleared (ADR-050). Never commit real company data. Never read or commit `docs/*.pdf`.
    - The owner's dataset in `Hackathon_2026/` is company data. It is gitignored and is processed locally only: deterministic import, gaps and the explorer, with outputs under `out/`.
    - Committed docs describe product behaviour, not dataset contents (no IDs, names or text from it).
-   - A real ADO organization is read-only by default (`ADO_READ_ONLY=auto`). Never weaken that, or the synthetic-only LLM guard, without the owner's explicit decision.
+   - A real ADO organization is read-only by default (`ADO_READ_ONLY=auto`). Never weaken that without the owner's explicit decision.
 9. **Secrets** only via `.env` (gitignored), with a `.env.example`. Never log tokens.
 10. **Provenance everywhere.** Every artifact stores source system, URL, revision, retrieved_at and content hash. Every generated document gets a manifest (BRIEF §7).
 11. **Local processing.** No external rendering, telemetry or analytics services (no online Mermaid, Kroki or PlantUML servers, no CDN-loaded JS in generated HTML). Diagrams render locally or stay as source text.

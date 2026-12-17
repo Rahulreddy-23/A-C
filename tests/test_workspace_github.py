@@ -210,7 +210,7 @@ def test_repositories_slot_can_reuse_the_copilot_token(workspace) -> None:
     assert workspace.github_token("copilot") is None
 
 
-def test_check_copilot_reports_clearance_and_allowance(workspace, monkeypatch) -> None:
+def test_check_copilot_reports_login_and_allowance(workspace, monkeypatch) -> None:
     allowance = {
         "premium_interactions": {
             "included": 300,
@@ -221,14 +221,13 @@ def test_check_copilot_reports_clearance_and_allowance(workspace, monkeypatch) -
             "reset": "2027-01-01",
         }
     }
-    monkeypatch.setattr(copilot, "destination_fingerprint", lambda token: "f" * 64)
+    monkeypatch.setattr(copilot, "copilot_login", lambda token: "pump-dev")
     monkeypatch.setattr(copilot, "copilot_allowance", lambda token: allowance)
-    monkeypatch.setenv("DHF_REAL_DATA_DESTINATION_SHA256", "a" * 64 + ", " + "f" * 64)
     with pytest.raises(WorkspaceError, match="Save the Copilot token first"):
         workspace.check_copilot("owner")
     save(workspace)
     result = workspace.check_copilot("owner")["checked"]["copilot"]
-    assert result["ok"] and result["cleared"] and result["fingerprint"] == "f" * 64
+    assert result["ok"] and result["login"] == "pump-dev"
     assert result["allowance"] == allowance
     assert set(result["allowance"]["premium_interactions"]) == {
         "included",
@@ -245,7 +244,7 @@ def test_check_copilot_reports_clearance_and_allowance(workspace, monkeypatch) -
     monkeypatch.setattr(copilot, "copilot_allowance", offline)
     result = workspace.check_copilot("owner")["checked"]["copilot"]
     assert result["ok"] and result["allowance"] is None  # an allowance read never blocks
-    monkeypatch.setattr(copilot, "destination_fingerprint", offline)
+    monkeypatch.setattr(copilot, "copilot_login", offline)
     with pytest.raises(WorkspaceError, match="Could not reach GitHub Copilot") as caught:
         workspace.check_copilot("owner")
     assert caught.value.status == 422

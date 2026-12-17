@@ -14,9 +14,8 @@ from mock_ado.state import apply_scenario, merge_docs_pr
 from typer.testing import CliRunner
 
 from dhf.cli import app
-from dhf.config import load_env, setting
+from dhf.config import load_env
 from dhf.ingest.ado import ADO, git_command
-from dhf.llm import LLM
 from dhf.review import DocsReview, claim_key
 
 
@@ -48,38 +47,12 @@ def human_fixture_review(result: dict) -> str:
     )
 
 
-def cumulative_spend(provider: str) -> float:
-    path = Path("out/ledger.json")
-    key = LLM.credit_month() if provider == "copilot" else provider
-    entry = json.loads(path.read_text(encoding="utf-8")).get(key, {}) if path.exists() else {}
-    if provider == "copilot":
-        return entry.get("actual_credits", 0) + entry.get("reserved_credits", 0)
-    return entry.get("actual_usd", 0) + entry.get("reserved_usd", 0)
-
-
 def demo_configuration(root: Path, live: bool) -> dict:
-    provider = setting("DHF_LIVE_PROVIDER") if live else "mock"
-    if live:
-        if not provider:
-            raise ValueError("Set DHF_LIVE_PROVIDER explicitly before a live demo")
-        if provider not in ("openai", "anthropic", "copilot"):
-            raise ValueError("DHF_LIVE_PROVIDER must be openai, anthropic or copilot")
-        # Copilot signs in through `gh auth login`, so there is no key to check here.
-        if provider != "copilot" and not setting(provider.upper() + "_API_KEY"):
-            raise ValueError(
-                "Live demo needs the configured provider key; use ./scripts/demo.sh offline"
-            )
+    provider = "copilot" if live else "mock"  # live mode signs in through `gh auth login`
     empty = root / "empty.env"
     empty.write_text("", encoding="utf-8", newline="\n")
-    run_cap = (
-        min(200.0, float(setting("DHF_COPILOT_CREDITS_PER_RUN", "200")))
-        if provider == "copilot"
-        else min(0.25, float(setting("DHF_MAX_USD_PER_RUN", "0.25")))
-    )
     return {
         "provider": provider,
-        "run_cap": run_cap,
-        "starting_spend": cumulative_spend(provider) if live else 0,
         "environment": {
             **({} if live else {"DHF_ENV_FILE": str(empty)}),
             "DHF_CACHE_ROOT": "out" if live else str(root / "llm"),
@@ -91,11 +64,6 @@ def demo_configuration(root: Path, live: bool) -> dict:
             "DHF_TEMPLATE_SET": "",
         },
     }
-
-
-def remaining_run_cap(config: dict) -> float:
-    spent = cumulative_spend(config["provider"]) - config["starting_spend"]
-    return max(0.0, config["run_cap"] - max(0.0, spent))
 
 
 def run_demo(live: bool = False, pause_before_change: bool = False) -> dict:
@@ -128,13 +96,6 @@ def run_demo(live: bool = False, pause_before_change: bool = False) -> dict:
     ado = ADO()
 
     def command(args: list[str], expected_exit: int = 0) -> str:
-        if live:
-            key = (
-                "DHF_COPILOT_CREDITS_PER_RUN"
-                if config["provider"] == "copilot"
-                else "DHF_MAX_USD_PER_RUN"
-            )
-            os.environ[key] = str(remaining_run_cap(config))
         if args[0] == "explore":
             args = args + ["--baseline-file", "data/synthetic/sad_v1.md"]
         if args[0] in ("generate", "propose", "verify-support"):
@@ -418,7 +379,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Synthetic local demo; paid mode uses shared ledger"
+        description="Synthetic local demo; --live drafts with GitHub Copilot"
     )
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--pause-before-change", action="store_true")

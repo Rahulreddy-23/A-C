@@ -168,7 +168,7 @@ def make_workspace_server(
         return rows
 
     def provider_token(workspace: Workspace, actor: str) -> tuple[str, str | None]:
-        provider = workspace.ai_provider() or setting("DHF_PROVIDER", DEFAULT_PROVIDER)
+        provider = workspace.ai_provider() or setting("DHF_PROVIDER") or DEFAULT_PROVIDER
         with lock:
             signed_in = tokens.get(actor)
         # The person's GitHub sign-in, else the project's visible Copilot token, else .env.
@@ -235,12 +235,8 @@ def make_workspace_server(
 
     def ai_settings(workspace: Workspace, actor: str) -> dict:
         chosen = workspace.ai_provider()
-        provider = chosen or setting("DHF_PROVIDER", DEFAULT_PROVIDER)
+        provider = chosen or setting("DHF_PROVIDER") or DEFAULT_PROVIDER
         llm = LLM(provider)
-        try:
-            budget = llm.budget_status()
-        except ValueError:
-            budget = {}
         with lock:
             signed_in = tokens.get(actor)
         saved = workspace.github_public(actor)
@@ -265,8 +261,6 @@ def make_workspace_server(
             "choices": ["mock", "copilot"],
             "identity": identity,
             "model": llm.model,
-            "real_data_approval": llm.real_data_approval,
-            "budget": budget,
         }
 
     class Handler(LoopbackHandler):

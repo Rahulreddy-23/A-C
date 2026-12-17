@@ -7,8 +7,6 @@ Steps: read-only ADO ingest -> gaps -> RTM -> AI drafts (GitHub Copilot) -> expl
 """
 
 import argparse
-import json
-import math
 import os
 import shutil
 import subprocess
@@ -51,16 +49,6 @@ def main() -> None:
     step("2. Find gaps", ["gaps", "--db", DB, "--output-dir", str(OUT)])
     step("3. Trace matrix", ["rtm", "--release", release, "--db", DB, "--output-dir", str(OUT)])
     if not options.no_ai:
-        if setting("DHF_PROVIDER") != "copilot":
-            sys.exit("\nStopped: DHF_PROVIDER must be copilot for company data.")
-        try:
-            run_cap = float(setting("DHF_COPILOT_CREDITS_PER_RUN", "200"))
-        except ValueError:
-            run_cap = -1
-        if not math.isfinite(run_cap) or run_cap < 0:
-            parser.error("DHF_COPILOT_CREDITS_PER_RUN must be finite and nonnegative")
-
-        remaining = run_cap
         for doc in dict.fromkeys(docs):
             step(
                 f"4. Draft {doc.upper()} (GitHub Copilot)",
@@ -76,10 +64,7 @@ def main() -> None:
                     "--documents",
                     DOCS,
                 ],
-                DHF_COPILOT_CREDITS_PER_RUN=str(remaining),
             )
-            manifest = json.loads((Path(DOCS) / f"{doc}.manifest.json").read_text(encoding="utf-8"))
-            remaining = max(0.0, remaining - manifest["copilot_credits"])
     step(
         "5. Evidence explorer",
         ["explore", "--db", DB, "--documents", DOCS, "--output", str(OUT / "explorer.html")],

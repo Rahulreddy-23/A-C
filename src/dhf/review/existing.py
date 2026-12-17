@@ -84,7 +84,11 @@ def requirement_coverage(blocks: list[dict], graph: dict) -> list[dict]:
     reqs = [a for a in graph["artifacts"] if a["type"] == "software_req"]
     if not reqs:
         reqs = [a for a in graph["artifacts"] if a["type"] in ("system_req", "user_need")]
-    reqs = sorted(reqs, key=lambda a: a["id"])
+    # The work items picked in Azure DevOps are the scope; IDs parsed from uploaded files
+    # (a whole specification) are supporting evidence, not requirements of this document.
+    reqs = sorted(
+        [a for a in reqs if a["source"]["system"] == "ado"] or reqs, key=lambda a: a["id"]
+    )
     rows: list[dict] = []
     for req in reqs:
         rid = req["id"]

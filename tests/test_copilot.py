@@ -153,3 +153,50 @@ def test_a_section_answered_by_several_fusion_models_still_drafts(tmp_path, monk
     )
     assert result["status"] != "ai_unavailable"
     assert result["model"]["name"] == "model-a + model-b"
+
+
+def test_models_lists_auto_tiers_then_allowed_models() -> None:
+    import asyncio
+
+    status = SimpleNamespace(enabled=False, message="Not in this plan.")
+    tiers = [
+        SimpleNamespace(
+            fusion_tier="standard",
+            display_name="Standard",
+            description="Everyday",
+            status=SimpleNamespace(enabled=True, message=None),
+        ),
+        SimpleNamespace(
+            fusion_tier="high", display_name="High", description="Deeper", status=status
+        ),
+        SimpleNamespace(fusion_tier=None, display_name="Other", description="", status=status),
+    ]
+    policy = SimpleNamespace(state=SimpleNamespace(value="enabled"), terms=None)
+    models = [
+        SimpleNamespace(id="model-a", name="Model A", utility=False, policy=policy),
+        SimpleNamespace(id="helper", name="Helper", utility=True, policy=policy),
+        SimpleNamespace(
+            id="model-b",
+            name="Model B",
+            utility=None,
+            policy=SimpleNamespace(state=SimpleNamespace(value="disabled"), terms="Ask"),
+        ),
+    ]
+
+    async def listing(request, timeout=None):
+        return SimpleNamespace(auto=SimpleNamespace(tiers=tiers), models=models)
+
+    client = SimpleNamespace(rpc=SimpleNamespace(models=SimpleNamespace(list=listing)))
+    assert asyncio.run(copilot._models(client)) == [
+        {"id": "fusion:standard", "name": "Auto · Standard", "enabled": True, "note": "Everyday"},
+        {"id": "fusion:high", "name": "Auto · High", "enabled": False, "note": "Not in this plan."},
+        {"id": "model-a", "name": "Model A", "enabled": True, "note": ""},
+        {"id": "model-b", "name": "Model B", "enabled": False, "note": "Ask"},
+    ]
+
+
+def test_a_chosen_model_is_used_for_every_tier(tmp_path) -> None:
+    assert LLM("mock", root=tmp_path, model="model-a").model_for("analytical") == "model-a"
+    assert LLM("copilot", root=tmp_path, adapter=object()).model_for("analytical") == (
+        "fusion:high"
+    )

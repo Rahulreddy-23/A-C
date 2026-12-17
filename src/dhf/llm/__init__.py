@@ -57,11 +57,14 @@ class LLM:
         root: Path | None = None,
         adapter: Adapter | None = None,
         github_token: str | None = None,
+        model: str | None = None,
     ) -> None:
         self.provider = provider
         self.github_token = github_token  # the signed-in person's; None uses this machine's
         defaults = {"mock": "mock-v2", "copilot": "fusion:standard"}
-        self.model = setting(f"DHF_MODEL_{provider.upper()}", defaults.get(provider, ""))
+        # A model chosen in the workspace is used for every step; otherwise config decides.
+        self.pinned = bool(model)
+        self.model = model or setting(f"DHF_MODEL_{provider.upper()}", defaults.get(provider, ""))
         root = root or Path(setting("DHF_CACHE_ROOT", "out"))
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
@@ -87,7 +90,7 @@ class LLM:
     def model_for(self, tier: str = "default") -> str:
         if tier not in ("default", "analytical"):
             raise ValueError("Unknown model tier")
-        if tier == "analytical":
+        if tier == "analytical" and not self.pinned:
             fallback = "fusion:high" if self.provider == "copilot" else self.model
             return setting("DHF_MODEL_" + self.provider.upper() + "_ANALYTICAL", fallback)
         return self.model

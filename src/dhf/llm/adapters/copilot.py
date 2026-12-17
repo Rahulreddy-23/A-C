@@ -83,6 +83,42 @@ def copilot_allowance(token: str | None = None) -> dict:
         raise ValueError(f"Could not read the Copilot allowance ({type(exc).__name__})") from None
 
 
+async def _models(client: CopilotClient) -> list[dict]:
+    from copilot.rpc import ModelsListRequest
+
+    listed = await client.rpc.models.list(ModelsListRequest(), timeout=30)
+    # Auto tiers first: Copilot picks and combines models at that level ("fusion:<tier>").
+    tiers = [
+        {
+            "id": f"fusion:{tier.fusion_tier}",
+            "name": f"Auto · {tier.display_name}",
+            "enabled": tier.status.enabled,
+            "note": tier.status.message or tier.description,
+        }
+        for tier in (listed.auto.tiers if listed.auto else [])
+        if tier.fusion_tier
+    ]
+    models = [
+        {
+            "id": model.id,
+            "name": model.name,
+            "enabled": not model.policy or model.policy.state.value != "disabled",
+            "note": model.policy.terms if model.policy and model.policy.terms else "",
+        }
+        for model in listed.models
+        if not model.utility
+    ]
+    return tiers + models
+
+
+def copilot_models(token: str | None = None) -> list[dict]:
+    """The models and Auto tiers this account's Copilot plan offers. Spends none."""
+    try:
+        return _with_client(_models, token)
+    except Exception as exc:
+        raise ValueError(f"Could not list Copilot models ({type(exc).__name__})") from None
+
+
 class CopilotAdapter:
     def __init__(self, github_token: str | None = None) -> None:
         self.github_token = github_token

@@ -348,6 +348,42 @@ def test_sstr_fetch_adds_selected_plan_and_run_results(server) -> None:
         store.close()
 
 
+def test_fetch_brings_the_tests_that_verify_the_selection(server) -> None:
+    """Any document's fetch follows Tested By links, so the trace has its verification."""
+    base, links, _ = server
+    relation = "Microsoft.VSTS.Common.TestedBy-"
+    linked = {
+        1: (item(1, "Requirement"), relation + "Forward", 4),
+        4: (item(4, "Test Case"), relation + "Reverse", 1),
+    }
+
+    def batch(request: httpx.Request) -> httpx.Response:
+        found = []
+        for wid in json.loads(request.content)["ids"]:
+            work_item, rel, other = linked[wid]
+            url = f"{AZURE}/_apis/wit/workItems/{other}"
+            found.append({**work_item, "relations": [{"rel": rel, "url": url}]})
+        return httpx.Response(200, json={"value": found})
+
+    with respx.mock() as wire, client_for(base) as client:
+        wire.route(host="127.0.0.1").pass_through()
+        wire.get(WIT + "/workitemtypes").respond(json={"value": []})
+        fetched = wire.post(WIT + "/workitemsbatch").mock(side_effect=batch)
+        login(client, links["owner"])
+        cid = client.post(
+            API + "/azure-connections", json=connection_input(query_value="1")
+        ).json()["id"]
+        response = client.post(
+            f"{API}/azure-connections/{cid}/fetch", json={"document_type": "sdd"}
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["artifact_counts"] == {"software_req": 1, "test_case": 1}
+        assert [json.loads(c.request.content)["ids"] for c in fetched.calls] == [[1], [4]]
+        trace = client.get(API + "/traceability").json()["trace"]
+    verification = next(c for c in trace["coverage"] if c["id"] == "verification")
+    assert (verification["covered"], verification["total"]) == (1, 1)
+
+
 def sdd_document(unit: str, secret: str) -> bytes:
     document = Document()
     document.add_heading("Service", level=1)

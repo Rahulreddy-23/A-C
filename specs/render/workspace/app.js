@@ -836,8 +836,7 @@ function projectForm(details, onSaved) {
 /* documents */
 const STEPS = [['inputs', 'Inputs'], ['evidence', 'Evidence'], ['draft', 'Draft'], ['review', 'Review'], ['approve', 'Approve']];
 const EXISTING_STEPS = [
-  ['existing-inputs', 'Inputs'], ['existing-requirements', 'Requirements'],
-  ['existing-gaps', 'AI review'], ['existing-redline', 'Redline'], ['existing-finalize', 'Finalize']
+  ['existing-inputs', 'Inputs'], ['existing-gaps', 'AI review'], ['existing-redline', 'Redline'], ['existing-finalize', 'Finalize']
 ];
 const STAGE_STEP = {no_inputs: 0, inputs_ready: 2, draft: 3, in_review: 3, ready: 4, approved: 4};
 let lastRedlinePreview = null, lastReviewedState = null;
@@ -922,19 +921,17 @@ async function existingDocumentPage(doc, step, profile) {
   const reviewed = exState.files.filter(f => f.kind === 'reviewed');
   const finals = exState.files.filter(f => f.kind === 'final');
   const sub = {
-    'existing-inputs': hasOrig ? plural(exState.originals.length, 'Word file') : 'Upload a .docx',
-    'existing-requirements': inputs.snapshot ? plural(inputs.snapshot.requirements, 'requirement') : inputs.uploads.length ? plural(inputs.uploads.length, 'file') : 'Snapshot inputs',
+    'existing-inputs': [hasOrig ? 'Word file' : 'Upload a .docx', inputs.snapshot ? plural(inputs.snapshot.requirements, 'requirement') : null].filter(Boolean).join(' · '),
     'existing-gaps': hasOrig ? 'AI edits + rule checks' : 'Choose a file first',
     'existing-redline': redlines.length ? 'v' + redlines[0].version + ' generated' : 'After AI review',
     'existing-finalize': finals.length ? 'FINAL v' + finals[0].version : reviewed.length ? 'Reviewed uploaded' : 'Upload & finalize'
   };
-  const stepper = h('nav', {class: 'stepper', 'aria-label': 'Existing document review steps', style: 'grid-template-columns:repeat(5,minmax(0,1fr))'},
+  const stepper = h('nav', {class: 'stepper', 'aria-label': 'Existing document review steps', style: 'grid-template-columns:repeat(' + EXISTING_STEPS.length + ',minmax(0,1fr))'},
     EXISTING_STEPS.map(([k, label], i) => h('a', {href: at('documents/' + doc + '/' + k), 'aria-current': i === index ? 'step' : null},
       h('span', {class: 'n', 'aria-hidden': 'true'}, String(i + 1)),
       h('span', {class: 'grow'}, h('b', {text: label}), h('small', {text: sub[k]})))));
   let body;
   if (key === 'existing-inputs') body = existingInputsView(doc, exState, inputs);
-  else if (key === 'existing-requirements') body = existingReqsView(doc, inputs);
   else if (key === 'existing-gaps') body = hasOrig ? await existingGapsView(doc) : empty('Upload an existing Word document first', 'Add an existing ' + SHORT[doc] + ' (.docx) on the Inputs step to run gap analysis.', link(at('documents/' + doc + '/existing-inputs'), 'Go to Inputs', 'btn primary'));
   else if (key === 'existing-redline') body = hasOrig ? existingRedlineView(doc, redlines) : empty('Upload an existing Word document first', 'Choose the document and approve findings before generating a tracked-change copy.', link(at('documents/' + doc + '/existing-inputs'), 'Go to Inputs', 'btn primary'));
   else body = existingFinalizeView(doc, exState.files, redlines, reviewed, finals);
@@ -943,49 +940,73 @@ async function existingDocumentPage(doc, step, profile) {
     prev ? link(at('documents/' + doc + '/' + prev[0]), 'Back: ' + prev[1], 'btn quiet') : h('span'),
     next ? link(at('documents/' + doc + '/' + next[0]), 'Next: ' + next[1], 'btn primary') : null);
   const title = head(profile.title + ' (' + SHORT[doc] + ')', projectName + ': upload the existing Word document. AI reviews it against the requirements and proposes exact edits; the ones you approve become tracked changes in a copy.');
-  return [title, glossaryPanel(['gap', 'anchor', 'redline', 'evidence']), stepper, shown, h('div', {class: 'step-body'}, body), nav];
+  return [title, stepper, shown, h('div', {class: 'step-body'}, body), nav];
 }
+// One step: the Word file under review, where its requirements come from, and optional supporting files.
 function existingInputsView(doc, exState, inputs) {
   const status = h('p', {class: 'note'});
   const role = 'existing_' + doc;
-  const picker = h('input', {type: 'file', accept: '.docx', 'aria-label': 'Upload existing ' + SHORT[doc] + ' (.docx)'});
-  const uploadBtn = h('label', {class: 'btn primary file-pick'}, 'Upload existing .docx', picker);
+  const target = exState.originals.find(o => o.id === exState.target_id);
+  const picker = h('input', {type: 'file', accept: '.docx', 'aria-label': 'Upload ' + SHORT[doc] + ' (.docx)'});
+  const uploadBtn = h('label', {class: target ? 'btn file-pick' : 'btn primary file-pick'}, target ? 'Upload a newer version' : 'Upload the .docx', picker);
   picker.addEventListener('change', () => {
     const file = picker.files?.[0];
     if (!file) return;
     act(uploadBtn, async () => {
-      say(status, 'Encrypting and reading ' + file.name + '…');
+      say(status, 'Reading ' + file.name + '…');
       await api(docRoute(doc) + '/uploads/' + role, {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Input-Filename': encodeURIComponent(file.name)}, body: file});
-      flash = {text: 'Uploaded ' + file.name + ' (encrypted at rest).', tone: 'ok'};
+      flash = {text: 'Uploaded ' + file.name + '.', tone: 'ok'};
       render(false);
     }, error => say(status, error.message, 'error'));
   });
-  const targetPicker = exState.originals.length ? h('div', {class: 'field', style: 'margin-top:12px'},
-    h('label', {for: 'ex-target', text: 'Target document for review'}),
+  // A choice only when there is one to make.
+  const targetPicker = exState.originals.length > 1 ? h('div', {class: 'field', style: 'margin-top:12px'},
+    h('label', {for: 'ex-target', text: 'Version to review'}),
     h('select', {id: 'ex-target', onchange: event => act(null, async () => {
       await api(docRoute(doc) + '/existing', send('POST', {original_id: event.target.value}));
       lastRedlinePreview = null; lastReviewedState = null;
-      flash = {text: 'Switched target document and reset findings.', tone: 'ok'};
+      flash = {text: 'Switched the version under review; its findings start fresh.', tone: 'ok'};
       render(false);
     }, error => say(status, error.message, 'error'))},
-      exState.originals.map(o => h('option', {value: o.id, selected: o.id === exState.target_id, text: o.filename + ' · ' + when(o.created_at)})))) : h('p', {class: 'muted', text: 'No existing .docx uploaded yet.'});
-  const left = section('Existing Word document', 'stored encrypted at rest',
-    h('p', {class: 'lead', text: 'The original .docx is encrypted with APP_ENCRYPTION_KEY. Review findings write tracked changes only into a copy.'}),
-    h('p', {class: 'help', style: 'margin-bottom:8px', text: 'Choose the current ' + SHORT[doc] + ' (' + (ctx.session.profile.documents[doc]?.title || SHORT[doc]) + ') as a Word file (.docx).'}),
+      exState.originals.map(o => h('option', {value: o.id, selected: o.id === exState.target_id, text: o.filename + ' · ' + when(o.created_at)})))) : null;
+  const word = section('Word document', target ? 'uploaded ' + when(target.created_at) : 'not uploaded',
+    target ? h('p', {}, h('strong', {text: target.filename})) : h('p', {class: 'muted', text: 'Upload the current ' + SHORT[doc] + ' as a Word file (.docx). Approved edits go into a copy; this file is never changed.'}),
     h('div', {class: 'actions'}, uploadBtn), targetPicker, status);
-  const ol = exState.outline;
-  const right = section('Document outline', ol ? plural(ol.headings.length, 'heading') + ' · ' + plural(ol.tables, 'table') : 'no file selected',
-    ol ? [
-      ol.headings.length ? h('ul', {class: 'outline-list'}, ol.headings.map(hd => h('li', {style: 'padding-left:' + ((hd.level - 1) * 14) + 'px', text: hd.text}))) : h('p', {class: 'muted', text: 'No styled headings detected.'}),
-      h('h3', {class: 'q-sec-title', text: 'Referenced IDs (' + ol.ids.length + ')'}),
-      ol.ids.length ? ids(ol.ids) : h('p', {class: 'muted', text: 'No artifact IDs found.'})
-    ] : h('p', {class: 'muted', text: 'Upload an existing .docx to inspect its headings, tables and referenced IDs.'}));
-  return h('div', {class: 'cols'}, h('div', {}, left), h('div', {}, right));
+  const files = inputs.uploads.length;
+  const extra = h('details', {style: 'margin-top:16px', open: !inputs.snapshot && !files},
+    h('summary', {text: 'Supporting files (' + (files ? plural(files, 'file') : 'optional') + ')'}), uploadSection(doc, inputs));
+  return h('div', {class: 'cols'}, h('div', {}, word), h('div', {}, requirementsCard(doc, inputs), extra));
 }
-function existingReqsView(doc, inputs) {
-  return h('div', {class: 'cols'},
-    h('div', {}, sourceSection(doc, inputs), evidenceSection(inputs)),
-    h('div', {}, uploadSection(doc, inputs)));
+function requirementsCard(doc, state) {
+  const status = h('p', {class: 'note'});
+  const s = state.snapshot;
+  const connection = state.source !== 'none' && state.connections.find(c => c.document_type === (state.source === 'override' ? doc : null));
+  const parts = [];
+  if (s) parts.push(h('p', {}, h('strong', {text: plural(s.requirements, 'requirement')}), ' from Azure DevOps', connection ? ' (' + connection.project_name + ')' : '', ', read ' + when(s.created_at) + '.'));
+  if (connection) {
+    parts.push(h('div', {class: 'actions'}, fetchButton(doc, connection, !s, status), link(at('azure'), 'Change connection', 'btn quiet'),
+      s ? link(at('traceability/requirements'), 'See requirements', 'btn quiet') : null));
+  } else if (state.source === 'none') {
+    parts.push(h('p', {class: 'muted', text: 'Azure DevOps is off for this document; requirements come from supporting files.'}));
+  } else {
+    parts.push(h('p', {class: 'note warn'}, 'No Azure DevOps connection yet. ', h('a', {href: at('azure'), text: 'Set up Azure DevOps'}), '.'));
+  }
+  // The document-level source switch stays reachable only for documents already moved off the default.
+  if (state.source !== 'default') parts.push(h('p', {class: 'help'}, h('a', {href: '#', onclick: event => {
+    event.preventDefault();
+    act(null, async () => { await api(docRoute(doc) + '/source', send('POST', {mode: 'default'})); render(false); }, error => say(status, error.message, 'error'));
+  }, text: 'Use the project connection instead'})));
+  return section('Requirements', 'read-only', parts, status);
+}
+function fetchButton(doc, c, primary, status) {
+  const button = h('button', {class: primary ? 'btn primary' : 'btn', type: 'button', text: primary ? 'Fetch requirements' : 'Fetch again', disabled: !c.pat_mask});
+  button.addEventListener('click', () => act(button, async () => {
+    say(status, 'Reading work items from Azure DevOps…');
+    const result = await api(base() + '/azure-connections/' + c.id + '/fetch', send('POST', {document_type: doc}));
+    flash = {text: 'Fetched ' + plural(result.requirements, 'requirement') + ' among ' + plural(result.items.length, 'work item') + '.', tone: 'ok'};
+    render(false);
+  }, error => say(status, error.message, 'error')));
+  return button;
 }
 let gapStatusFilter = 'all';
 function aiReviewSection(doc, job) {
@@ -1311,19 +1332,12 @@ function sourceSection(doc, state) {
 }
 function connectionSummary(doc, c, first) {
   const status = h('p', {class: 'note'});
-  const fetchButton = h('button', {class: first ? 'btn primary' : 'btn', type: 'button', text: 'Fetch requirements', disabled: !c.pat_mask});
-  fetchButton.addEventListener('click', () => act(fetchButton, async () => {
-    say(status, 'Reading work items from Azure DevOps…');
-    const result = await api(base() + '/azure-connections/' + c.id + '/fetch', send('POST', {document_type: doc}));
-    flash = {text: 'Fetched ' + plural(result.requirements, 'requirement') + ' among ' + plural(result.items.length, 'work item') + '.', tone: 'ok'};
-    render(false);
-  }, error => say(status, error.message, 'error')));
   return h('div', {}, h('dl', {class: 'kv'},
     h('dt', {text: 'Organization'}), h('dd', {text: c.org_url}), h('dt', {text: 'Project'}), h('dd', {text: c.project_name}),
     h('dt', {text: SELECTORS[c.query_type][0]}), h('dd', {class: 'mono', text: c.query_value}),
     doc === 'sstr' && (c.test_plan_ids.length || c.test_run_ids.length) ? [h('dt', {text: 'Test plans · runs'}), h('dd', {class: 'mono', text: (c.test_plan_ids.join(', ') || '—') + ' · ' + (c.test_run_ids.join(', ') || '—')})] : null,
     h('dt', {text: 'PAT'}), h('dd', {text: c.pat_mask ? c.pat_mask + (c.pat_expiry ? ' · expires ' + when(c.pat_expiry) : '') : 'Not saved'})),
-    h('div', {class: 'actions', style: 'margin-top:10px'}, fetchButton, link(at('azure'), 'Edit connection', 'btn quiet')), status);
+    h('div', {class: 'actions', style: 'margin-top:10px'}, fetchButton(doc, c, first, status), link(at('azure'), 'Edit connection', 'btn quiet')), status);
 }
 function connectionForm(doc, c, saved, opts = {}) {
   const status = h('p', {class: 'note'});
@@ -1453,8 +1467,7 @@ function uploadSection(doc, state) {
           render(false);
         }, error => say(status, error.message, 'error')), 'quiet danger'))));
   });
-  const intro = 'Accepted formats: ' + accepted.join(', ') + ' (up to 40 MB each).';
-  return section('Input files', plural(accepted.length, 'format') + ' · 40 MB each', h('p', {class: 'lead', text: intro}), h('ul', {}, roles), status);
+  return section('Input files', 'up to 40 MB each', h('ul', {}, roles), status);
 }
 async function upload(doc, role, files, status, pick) {
   if (!files.length) return;
@@ -2282,7 +2295,7 @@ async function settingsPage(tab) {
       const button = h('button', {type: 'button', 'aria-pressed': String(ai.provider === value)}, h('b', {text: title}), h('small', {text: detail}));
       button.addEventListener('click', () => ai.provider === value || act(button, async () => {
         await api(base() + '/ai', send('POST', {provider: value}));
-        flash = {text: 'This project now drafts with ' + AI_NAME[value] + '.', tone: 'ok'};
+        flash = {text: 'This project now reviews with ' + AI_NAME[value] + '.', tone: 'ok'};
         render(false);
       }, error => {
         say(status, error.message, 'error');
@@ -2294,20 +2307,42 @@ async function settingsPage(tab) {
     const cp = data.github.find(g => g.slot === 'copilot'), checked = cp?.checked.copilot;
     const main = allowanceMain(checked?.allowance);
     const copilot = ai.provider === 'copilot';
-    return [head('Settings', 'Choose whether this project drafts with offline rules or GitHub Copilot, and review the built-in guardrails.'), tabs, shown,
+    return [head('Settings', 'Choose GitHub Copilot or offline rules for this project, and which Copilot model reviews the documents.'), tabs, shown,
       h('div', {class: 'cols'},
         h('div', {}, section('AI review', ai.source === 'project' ? 'this project' : 'default',
           h('div', {class: 'seg big', role: 'group', 'aria-label': 'AI provider'}, choice('copilot', 'GitHub Copilot', 'Reviews the document against the evidence and proposes exact edits.'), choice('mock', 'Offline rules', 'No AI. Rule checks only.')),
           status,
           h('dl', {class: 'kv', style: 'margin-top:16px'},
-            h('dt', {text: 'Drafting as'}), h('dd', {}, !copilot ? 'No account: nothing leaves this computer.' : who ? [id.login ? '@' + id.login + ' with ' : 'With ', who, ' ', h('span', {class: 'mono', text: id.mask})] : ['No Copilot identity yet. ', h('a', {href: at('github'), text: 'Add a Copilot token'})]),
-            copilot ? [h('dt', {text: 'Model'}), h('dd', {text: ai.model || 'Chosen by Copilot (Auto)'})] : null,
+            h('dt', {text: 'Signed in as'}), h('dd', {}, !copilot ? 'No account: nothing leaves this computer.' : who ? [id.login ? '@' + id.login + ' with ' : 'With ', who, ' ', h('span', {class: 'mono', text: id.mask})] : ['No Copilot identity yet. ', h('a', {href: at('github'), text: 'Add a Copilot token'})]),
+            copilot ? [h('dt', {}, h('label', {for: 'ai-model', text: 'Model'})), h('dd', {}, modelPicker(ai.model, status))] : null,
             copilot ? [h('dt', {text: 'GitHub allowance'}), h('dd', {}, main ? allowanceText(main) : ['Not read yet. ', h('a', {href: at('github'), text: 'Check Copilot on the GitHub page'})])] : null))),
         h('div', {}, section('Guardrails', 'always on', h('ul', {class: 'rows'},
           h('li', {text: 'Every AI call goes through the response cache and the claim validator.'}),
           h('li', {text: 'Numbers, IDs and coverage come from code. The AI only writes prose around them.'}),
           h('li', {text: 'Offline rules run only the rule checks (missing sections, unreferenced requirements, unknown IDs, placeholders); no AI edits.'})))))];
   }
+}
+
+// The Copilot models this account's plan offers, read when the AI tab opens; the choice is saved per project.
+function modelPicker(current, status) {
+  const label = id => id.startsWith('fusion:') ? 'Auto · ' + id.slice(7)[0].toUpperCase() + id.slice(8) : id;
+  const select = h('select', {id: 'ai-model', disabled: true}, h('option', {value: current, text: label(current) + ' (loading the list…)'}));
+  select.addEventListener('change', () => act(select, async () => {
+    await api(base() + '/ai', send('POST', {provider: 'copilot', model: select.value}));
+    say(status, 'AI review now uses ' + select.selectedOptions[0].textContent + '.', 'ok');
+  }, error => say(status, error.message, 'error')));
+  api(base() + '/ai/models').then(({models}) => {
+    const known = models.some(m => m.id === current);
+    select.replaceChildren(
+      ...(known ? [] : [h('option', {value: current, text: label(current)})]),
+      ...models.map(m => h('option', {value: m.id, text: m.name + (m.enabled ? '' : ' (not in your plan)'), disabled: !m.enabled, title: m.note || null})));
+    select.value = current;
+    select.disabled = false;
+  }, error => {
+    select.firstChild.textContent = label(current);
+    say(status, 'Could not list Copilot models: ' + error.message, 'error');
+  });
+  return select;
 }
 
 /* azure devops */

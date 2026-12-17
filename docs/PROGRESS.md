@@ -818,3 +818,23 @@ Live Copilot call on fictional evidence with no approval settings  →  claims: 
 ```
 
 Known issues: existing cached AI responses were keyed with the old fields, so the first AI review after this change calls Copilot again.
+
+### Copilot model picker, simpler document page, trace scope (ADR-058) — 2026-12-17
+
+Settings → AI review has a Model list read from Copilot and saved per project. The document page has four steps; Inputs holds the Word file, the requirements summary and optional supporting files. Every fetch brings the test cases linked to the selected work items, and the trace counts only the selected requirements.
+
+Evidence:
+
+```
+uv run pytest -q  →  285 passed in 186.30s
+uv run ruff check . --extend-exclude "Frontend Proj"  →  All checks passed!
+node --check specs/render/workspace/app.js  →  OK
+Owner's real project, Fetch again (read-only)  →  43 requirements among 175 work items (132 linked test cases)
+Traceability  →  43 requirements, verification 15/43 (34.9%); before: 458 rows, no verification links
+SDD requirement coverage  →  43 rows (0 covered, 25 partial, 18 missing); before: 458 rows
+Settings → Model on this account  →  Auto · Standard; Auto · High and Auto · Max listed as not in the plan
+```
+
+Known issues: this account's Copilot plan lists no named models, only Auto tiers, so a plan with named models is untested. SDD "covered" is 0 because the document cites no requirement IDs; that is a gap in the document, not in the trace.
+
+Pending live verification: an AI review with a model other than Auto · Standard.

@@ -40,6 +40,20 @@ def merged_graph(graphs: list[dict]) -> dict:
     return validate_graph({"artifacts": list(artifacts.values()), "links": list(links.values())})
 
 
+def selected_scope(graph: dict) -> dict:
+    """Requirements picked in Azure DevOps are the project's scope. Requirement IDs parsed
+    from uploaded files (a whole specification, say) then stay out of the trace views; the
+    files still feed the AI review as text."""
+    reqs = [a for a in graph["artifacts"] if a["type"] in REQUIREMENT_TYPES]
+    if not any(a["source"]["system"] == "ado" for a in reqs):
+        return graph
+    drop = {a["id"] for a in reqs if a["source"]["system"] != "ado"}
+    return {
+        "artifacts": [a for a in graph["artifacts"] if a["id"] not in drop],
+        "links": [e for e in graph["links"] if e["src"] not in drop and e["dst"] not in drop],
+    }
+
+
 def subjects(graph: dict) -> list[dict]:
     """Software requirements carry the trace, as in the RTM; system ones when none exist."""
     for kind in ("software_req", "system_req"):

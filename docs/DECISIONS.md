@@ -492,3 +492,13 @@ Consequences: The docs-repo PR flow and its controlled baselines remain for the 
   - **Kept:** the response cache, claim validation and citations, ADO read-only, tracked changes and approvals, PAT encryption, GitHub sign-in and project members, and the one-time access link.
   - An empty `DHF_PROVIDER` means the defaults: the workspace reviews with Copilot, the command line runs offline.
 - **Consequences:** No AI settings are needed beyond a Copilot sign-in. Nothing stops a long run before Copilot's own limit, so watch the Copilot allowance in Settings. AGENTS.md rules 6–8 were updated to match.
+
+## ADR-058 — Copilot model picker, one Inputs step, selected requirements as the trace scope (2026-12-17)
+
+- **Context:** The owner asked to choose the AI model, found the document page cluttered (document outline, source choices, four upload slots, glossary) and asked whether traceability works. On the owner's real project, the trace and the document's coverage counted 458 requirements: the 43 work items picked in Azure DevOps plus 415 IDs parsed from an uploaded specification, none in common. No test cases were fetched, so verification was empty.
+- **Decision:**
+  - **Model:** Settings → AI review lists the Auto tiers and models the account's Copilot plan offers (`rpc.models.list`; ones the plan blocks are shown disabled). The choice is saved per project (`project_settings.ai_model`, added to older workspaces when they open) and used for every AI step: `LLM(model=...)` overrides both tiers. The cache key already includes the model.
+  - **Trace scope:** when Azure DevOps requirements exist, they are the scope of the trace, the RTM and the document's requirement coverage. Requirements parsed from uploaded files stay evidence for the AI review.
+  - **Tests:** every document's fetch follows Tested By links to the test cases (before, only an SSTR with test plans did), so verification links exist.
+  - **Document page:** Inputs and Requirements are one step: the Word file, a requirements summary with Fetch again, and supporting files folded away. Removed the outline panel, the encryption wording, the source selector (kept only to move a document back to the project connection) and the glossary.
+- **Consequences:** The trace shows the selected requirements with their real verification. Design, code and risk stay "not assessable" until a source records those links. Choosing a model changes cache keys, so the next run calls Copilot again.

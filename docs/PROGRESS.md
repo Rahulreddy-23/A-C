@@ -818,3 +818,19 @@ Live Copilot call on fictional evidence with no approval settings  →  claims: 
 ```
 
 Known issues: existing cached AI responses were keyed with the old fields, so the first AI review after this change calls Copilot again.
+
+### AI review edits must rest on evidence (ADR-057) — 2026-12-17
+
+The AI review proposed edits with no basis (uncited replaces, case-only changes, correct sentences rewritten as requirements). Code now drops uncited or "suggested" text changes, case/punctuation-only changes and rewrites; prompt `review.edits@2` tells the model an empty answer is fine and that uncited observations are comments.
+
+Evidence:
+
+```
+uv run pytest tests/test_review_existing.py -q  →  12 passed
+uv run pytest -q  →  279 passed in 205.56s
+uv run ruff check . --extend-exclude "Frontend Proj"  →  All checks passed!
+uv run ruff format --check . --extend-exclude "Frontend Proj"  →  161 files already formatted
+Replaying the new code checks on the owner's last local AI review (13 edits)  →  2 now dropped: 1 no_evidence, 1 rewrite (0.33 of words kept)
+```
+
+Known issues: the other edits of that run cite evidence, so only the new prompt can stop them; that needs a live run. Pending live verification: re-run the AI review with Copilot on a real document and compare against the 13-edit run.

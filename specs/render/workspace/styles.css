@@ -410,9 +410,6 @@ main{padding:18px 16px 48px}
 .tl-reasons h3{font-size:13px;font-weight:650}
 /* review mode */
 .mode-switch{align-self:flex-start}
-.outline-list{display:grid;gap:4px;margin-bottom:12px;font-size:13.5px}
-.outline-list li{padding:3px 0;border-bottom:1px solid var(--line-soft)}
-.outline-list li:last-child{border-bottom:0}
 /* setup guide */
 .setup-banner{border-left:3px solid var(--primary);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px}
 .setup-banner h2{font-size:15px;font-weight:650;margin-bottom:4px}

@@ -236,14 +236,16 @@ class WorkspaceADO(ADO):
 
         items = self.fetch(ids)
         self.use_document_ids(items)
+        # The test cases that verify the selection, for every document: without them the
+        # trace has no verification links.
+        related = {
+            int(relation["url"].rsplit("/", 1)[-1])
+            for item in items
+            for relation in item.get("relations", [])
+            if relation["rel"] == "Microsoft.VSTS.Common.TestedBy-Forward"
+            and relation["url"].rsplit("/", 1)[-1].isdigit()
+        }
         if self.runs_read():
-            related = {
-                int(relation["url"].rsplit("/", 1)[-1])
-                for item in items
-                for relation in item.get("relations", [])
-                if relation["rel"] == "Microsoft.VSTS.Common.TestedBy-Forward"
-                and relation["url"].rsplit("/", 1)[-1].isdigit()
-            }
             for run in self.test_runs():
                 path = f"/_apis/test/runs/{run['id']}/results"
                 results = self.collection(path)
@@ -253,10 +255,10 @@ class WorkspaceADO(ADO):
                     for result in results
                     if (ident := str((result.get("testCase") or {}).get("id", ""))).isdigit()
                 )
-            related.difference_update(item["id"] for item in items)
-            if len(items) + len(related) > MAX_ITEMS:
-                raise WorkspaceError(422, "The selection and its linked test cases are too broad.")
-            items.extend(self.fetch(sorted(related)))
+        related.difference_update(item["id"] for item in items)
+        if len(items) + len(related) > MAX_ITEMS:
+            raise WorkspaceError(422, "The selection and its linked test cases are too broad.")
+        items.extend(self.fetch(sorted(related)))
         return items
 
     def use_document_ids(self, items: list[dict]) -> None:

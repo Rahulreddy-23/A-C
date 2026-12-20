@@ -1,6 +1,7 @@
 """GitHub token slots: encrypted at rest, masked in every response, read-only on the wire."""
 
 import json
+import sqlite3
 import threading
 
 import httpx
@@ -312,3 +313,66 @@ def test_ai_provider_switch_and_token_precedence(server, monkeypatch) -> None:
             threading.Event().wait(0.02)
     assert seen == [("copilot", TOKEN)]
     assert "ABCDEFGH" not in json.dumps(ai)
+
+
+def test_copilot_model_is_saved_per_project_and_used_for_ai_review(server, monkeypatch) -> None:
+    base, links, _ = server
+    seen = []
+    listed = [{"id": "fusion:standard", "name": "Auto · Standard", "enabled": True, "note": ""}]
+
+    def fake_review(self, actor, doc, llm) -> dict:
+        seen.append((llm.model_for(), llm.model_for("analytical")))
+        return {"edits": 0}
+
+    monkeypatch.setattr(Workspace, "ai_review", fake_review)
+    monkeypatch.setattr(copilot, "copilot_models", lambda token=None: listed)
+    with client_for(base) as client:
+        login(client, links["owner"])
+        assert client.post(API + "/github/copilot", json={"token": TOKEN}).status_code == 200
+        chosen = client.post(API + "/ai", json={"provider": "copilot", "model": "fusion:high"})
+        assert chosen.status_code == 200 and chosen.json()["model"] == "fusion:high"
+        # Switching AI off and on again keeps the chosen model.
+        client.post(API + "/ai", json={"provider": "mock"})
+        assert client.post(API + "/ai", json={"provider": "copilot"}).json()["model"] == (
+            "fusion:high"
+        )
+        for bad in (
+            {"provider": "copilot", "model": "no spaces!"},
+            {"provider": "mock", "model": "fusion:high"},
+            {"provider": "copilot", "model": 5},
+        ):
+            assert client.post(API + "/ai", json=bad).status_code == 400
+        assert client.get(API + "/ai/models").json() == {"models": listed}
+        assert client.post(f"{API}/documents/sdd/existing/ai-review").status_code == 202
+        for _ in range(100):
+            if seen:
+                break
+            threading.Event().wait(0.02)
+    assert seen == [("fusion:high", "fusion:high")]
+
+
+def test_model_can_change_on_this_machines_copilot_sign_in(server, monkeypatch) -> None:
+    base, links, _ = server
+    monkeypatch.delenv("DHF_PROVIDER", raising=False)  # the workspace default: Copilot
+    with client_for(base) as client:
+        login(client, links["owner"])
+        chosen = client.post(API + "/ai", json={"provider": "copilot", "model": "fusion:high"})
+        assert chosen.status_code == 200 and chosen.json()["model"] == "fusion:high"
+        # Switching Copilot on still needs a token.
+        client.post(API + "/ai", json={"provider": "mock"})
+        refused = client.post(API + "/ai", json={"provider": "copilot", "model": "fusion:high"})
+        assert refused.status_code == 422
+
+
+def test_workspace_from_before_the_model_picker_gains_the_column(tmp_path) -> None:
+    root = tmp_path / "old"
+    root.mkdir()
+    with sqlite3.connect(root / "workspace.sqlite") as db:
+        db.execute(
+            "CREATE TABLE project_settings (project_id TEXT PRIMARY KEY, ai_provider TEXT NOT NULL)"
+        )
+        db.execute("INSERT INTO project_settings VALUES ('old', 'copilot')")
+    workspace = Workspace(root, "old", "owner", [])
+    assert workspace.ai_provider() == "copilot" and workspace.ai_model() is None
+    workspace.set_ai_provider("owner", "copilot", signed_in=True, model="gpt-x.1")
+    assert workspace.ai_model() == "gpt-x.1"

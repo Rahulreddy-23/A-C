@@ -707,3 +707,35 @@ def test_hints_use_fictional_names_only() -> None:
 def test_workspace_never_links_to_legacy_explorer_html() -> None:
     app_js = Path("specs/render/workspace/app.js").read_text(encoding="utf-8")
     assert "'/evidence'" not in app_js and '"/evidence"' not in app_js
+
+
+def scope_requirement(rid: str, system: str) -> dict:
+    return {
+        "id": rid,
+        "type": "software_req",
+        "title": "Alarm volume " + rid,
+        "body": "",
+        "attributes": {},
+        "source": {
+            "system": system,
+            "url": "https://example.test/" + rid,
+            "native_id": rid,
+            "revision": "1",
+            "retrieved_at": "2026-12-01T00:00:00+00:00",
+        },
+    }
+
+
+def test_requirements_picked_in_azure_are_the_trace_scope() -> None:
+    from dhf.review.existing import requirement_coverage
+    from dhf.workspace.insights import selected_scope
+
+    picked, parsed = scope_requirement("SPEC-1", "ado"), scope_requirement("SPEC-900", "file")
+    link = {"src": "SPEC-900", "dst": "SPEC-1", "type": "derives_from"}
+    graph = {"artifacts": [picked, parsed], "links": [link]}
+    assert selected_scope(graph) == {"artifacts": [picked], "links": []}
+    assert [r["id"] for r in requirement_coverage([], graph)] == ["SPEC-1"]
+    # With no Azure requirements, uploaded files are the scope.
+    files_only = {"artifacts": [parsed], "links": []}
+    assert selected_scope(files_only) is files_only
+    assert [r["id"] for r in requirement_coverage([], files_only)] == ["SPEC-900"]

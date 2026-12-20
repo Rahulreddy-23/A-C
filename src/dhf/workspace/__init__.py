@@ -59,7 +59,7 @@ from dhf.review.questions import (
     question_rules,
     rule_questions,
 )
-from dhf.workspace.insights import gap_groups, merged_graph, requirement_trace
+from dhf.workspace.insights import gap_groups, merged_graph, requirement_trace, selected_scope
 from dhf.workspace.sources import (
     DOC_TYPES,
     REQUIREMENT_TYPES,
@@ -133,7 +133,8 @@ CREATE TABLE IF NOT EXISTS github_connections (
     same_as_copilot INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, slot)
 );
 CREATE TABLE IF NOT EXISTS project_settings (
-    project_id TEXT PRIMARY KEY REFERENCES projects(id), ai_provider TEXT NOT NULL
+    project_id TEXT PRIMARY KEY REFERENCES projects(id), ai_provider TEXT NOT NULL,
+    ai_model TEXT
 );
 CREATE TABLE IF NOT EXISTS github_audit (
     id INTEGER PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
@@ -244,6 +245,9 @@ class Workspace:
         self.profile = input_profile()
         with self.database() as db:
             db.executescript(SCHEMA)
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(project_settings)")}
+            if "ai_model" not in columns:  # workspaces made before the model picker
+                db.execute("ALTER TABLE project_settings ADD COLUMN ai_model TEXT")
             db.execute("INSERT OR IGNORE INTO projects VALUES (?, ?)", (project_id, owner))
             saved_owner = db.execute(
                 "SELECT owner FROM projects WHERE id=?", (project_id,)
@@ -555,19 +559,38 @@ class Workspace:
             ).fetchone()
         return row["ai_provider"] if row else None
 
-    def set_ai_provider(self, actor: str, provider: str, signed_in: bool = False) -> None:
+    def copilot_model(self, provider: str) -> str | None:
+        return self.ai_model() if provider == "copilot" else None
+
+    def ai_model(self) -> str | None:
+        """The Copilot model chosen for this project; None means the configured default."""
+        with self.database() as db:
+            row = db.execute(
+                "SELECT ai_model FROM project_settings WHERE project_id=?", (self.project_id,)
+            ).fetchone()
+        return row["ai_model"] if row else None
+
+    def set_ai_provider(
+        self, actor: str, provider: str, signed_in: bool = False, model: str | None = None
+    ) -> None:
+        """Save the project's AI; a model given with Copilot is kept until another is chosen."""
         self.require_member(actor)
         if provider not in ("mock", "copilot"):
             raise WorkspaceError(400, "Choose Offline rules or GitHub Copilot.")
+        if model is not None and (
+            provider != "copilot" or not re.fullmatch(r"[A-Za-z0-9][\w.:-]{0,79}", model)
+        ):
+            raise WorkspaceError(400, "Choose a Copilot model from the list.")
         if provider == "copilot" and not (
             signed_in or self.github_token("copilot") or setting("COPILOT_GITHUB_TOKEN")
         ):
             raise WorkspaceError(422, "Save a Copilot token first.", "Open GitHub")
         with self.database() as db:
             db.execute(
-                """INSERT INTO project_settings(project_id, ai_provider) VALUES (?,?)
-                   ON CONFLICT(project_id) DO UPDATE SET ai_provider=excluded.ai_provider""",
-                (self.project_id, provider),
+                """INSERT INTO project_settings(project_id, ai_provider, ai_model) VALUES (?,?,?)
+                   ON CONFLICT(project_id) DO UPDATE SET ai_provider=excluded.ai_provider,
+                   ai_model=COALESCE(excluded.ai_model, project_settings.ai_model)""",
+                (self.project_id, provider, model),
             )
 
     def remove_github(self, actor: str, slot: str) -> None:
@@ -1657,7 +1680,8 @@ class Workspace:
                 graph = store.graph()
             finally:
                 store.close()
-            out, llm = self.drafts_dir(doc), LLM(provider, github_token=github_token)
+            llm = LLM(provider, github_token=github_token, model=self.copilot_model(provider))
+            out = self.drafts_dir(doc)
             manifest = self.manifest(doc)
             previous = out / f"{doc}.previous.md"
             if manifest is None or fresh or manifest["params"].get("release") != release:
@@ -2688,7 +2712,7 @@ class Workspace:
         }
 
     def project_graph(self, actor: str) -> dict:
-        return merged_graph([self.graph(actor, doc) for doc in DOC_TYPES])
+        return selected_scope(merged_graph([self.graph(actor, doc) for doc in DOC_TYPES]))
 
     def insights(self, actor: str) -> dict:
         """The project's merged evidence, requirement trace and grouped gap findings."""

@@ -230,13 +230,17 @@ def make_workspace_server(
             (pid, doc + ":ai-review"),
             provider,
             "AI review",
-            lambda: workspace.ai_review(actor, doc, LLM(provider, github_token=token)),
+            lambda: workspace.ai_review(
+                actor,
+                doc,
+                LLM(provider, github_token=token, model=workspace.copilot_model(provider)),
+            ),
         )
 
     def ai_settings(workspace: Workspace, actor: str) -> dict:
         chosen = workspace.ai_provider()
         provider = chosen or setting("DHF_PROVIDER") or DEFAULT_PROVIDER
-        llm = LLM(provider)
+        llm = LLM(provider, model=workspace.copilot_model(provider))
         with lock:
             signed_in = tokens.get(actor)
         saved = workspace.github_public(actor)
@@ -564,11 +568,28 @@ def make_workspace_server(
                         workspace.fetch_or_test(actor, cid, doc, fetch=action == "fetch"),
                     )
             if path == "/ai" and self.command == "POST":
-                provider = self.json_body().get("provider")
+                body = self.json_body()
+                model = body.get("model")
+                if model is not None and not isinstance(model, str):
+                    raise WorkspaceError(400, "Choose a Copilot model from the list.")
                 with lock:
                     signed_in = bool(tokens.get(actor))
-                workspace.set_ai_provider(actor, str(provider), signed_in)
+                current = workspace.ai_provider() or setting("DHF_PROVIDER") or DEFAULT_PROVIDER
+                # A new model for the Copilot already in use needs no new token: it may run on
+                # this machine's own Copilot sign-in.
+                keeps = model is not None and body.get("provider") == current == "copilot"
+                workspace.set_ai_provider(
+                    actor, str(body.get("provider")), signed_in or keeps, model
+                )
                 return self.json(200, ai_settings(workspace, actor))
+            if path == "/ai/models" and self.command == "GET":
+                from dhf.llm.adapters.copilot import copilot_models
+
+                _, token = provider_token(workspace, actor)
+                try:
+                    return self.json(200, {"models": copilot_models(token)})
+                except ValueError as error:
+                    raise WorkspaceError(502, str(error)) from None
             repo = re.fullmatch(r"/github/repos(?:/([\w.-]+/[\w.-]+?)(/fetch)?)?", path)
             if repo:
                 name, fetch = repo.groups()

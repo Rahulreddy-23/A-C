@@ -351,6 +351,19 @@ def test_copilot_model_is_saved_per_project_and_used_for_ai_review(server, monke
     assert seen == [("fusion:high", "fusion:high")]
 
 
+def test_model_can_change_on_this_machines_copilot_sign_in(server, monkeypatch) -> None:
+    base, links, _ = server
+    monkeypatch.delenv("DHF_PROVIDER", raising=False)  # the workspace default: Copilot
+    with client_for(base) as client:
+        login(client, links["owner"])
+        chosen = client.post(API + "/ai", json={"provider": "copilot", "model": "fusion:high"})
+        assert chosen.status_code == 200 and chosen.json()["model"] == "fusion:high"
+        # Switching Copilot on still needs a token.
+        client.post(API + "/ai", json={"provider": "mock"})
+        refused = client.post(API + "/ai", json={"provider": "copilot", "model": "fusion:high"})
+        assert refused.status_code == 422
+
+
 def test_workspace_from_before_the_model_picker_gains_the_column(tmp_path) -> None:
     root = tmp_path / "old"
     root.mkdir()

@@ -574,7 +574,13 @@ def make_workspace_server(
                     raise WorkspaceError(400, "Choose a Copilot model from the list.")
                 with lock:
                     signed_in = bool(tokens.get(actor))
-                workspace.set_ai_provider(actor, str(body.get("provider")), signed_in, model)
+                current = workspace.ai_provider() or setting("DHF_PROVIDER") or DEFAULT_PROVIDER
+                # A new model for the Copilot already in use needs no new token: it may run on
+                # this machine's own Copilot sign-in.
+                keeps = model is not None and body.get("provider") == current == "copilot"
+                workspace.set_ai_provider(
+                    actor, str(body.get("provider")), signed_in or keeps, model
+                )
                 return self.json(200, ai_settings(workspace, actor))
             if path == "/ai/models" and self.command == "GET":
                 from dhf.llm.adapters.copilot import copilot_models
